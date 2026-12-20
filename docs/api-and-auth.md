@@ -10,6 +10,7 @@ with the realm of `keycloak/tender-scout-realm.json`. The decisions are in
 | Route or tool | Scope |
 | --- | --- |
 | `GET /notices`; MCP tools `search_notices` and `get_notice` | `notices:read` |
+| `GET /notices/{publicationNumber}/documents` and `GET /notices/{publicationNumber}/documents/{docId}/pdf` | `documents:ask` |
 | `POST /ask`, `POST /agent`; MCP tool `search_tender_documents` | `documents:ask` |
 | `/mcp` itself | either one |
 | `/health`, `/alive`, the files of the web page, `/openapi/v1.json`, `/scalar` (Development), `/sign-in-settings` | none |

@@ -22,6 +22,7 @@ builder.Services.AddOpenApi(options => options
 builder.Services.AddChunkEmbeddings();
 builder.Services.AddQuestionAnswering();
 builder.Services.AddScoped<NoticeQueries>();
+builder.Services.AddSingleton<DocumentPreview>();
 builder.Services.AddTenderAgent();
 
 var app = builder.Build();
@@ -79,5 +80,19 @@ app.MapGet("/notices", NoticesEndpoint.HandleAsync)
         "200; total counts every matching notice, whatever the limit. Notices without a deadline come last.")
     .Produces<NoticeList>()
     .ProducesValidationProblem();
+
+app.MapGet("/notices/{publicationNumber}/documents",
+        (string publicationNumber, DocumentPreview preview, TenderScoutDbContext database, CancellationToken ct) =>
+            preview.ListAsync(publicationNumber, database, ct))
+    .RequireAuthorization(Scopes.DocumentsAsk)
+    .WithSummary("Lists documents with a PDF available for preview.");
+
+app.MapGet("/notices/{publicationNumber}/documents/{docId}/pdf",
+        (string publicationNumber, string docId, DocumentPreview preview, TenderScoutDbContext database,
+            HttpContext context, CancellationToken ct) => preview.OpenAsync(publicationNumber, docId, database, context, ct))
+    .RequireAuthorization(Scopes.DocumentsAsk)
+    .WithSummary("Opens a tender document as a PDF.")
+    .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+    .Produces(StatusCodes.Status404NotFound);
 
 app.Run();

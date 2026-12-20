@@ -41,6 +41,30 @@ docker compose run --rm demo-data   # loads the demo data alone, into an empty d
 The project is named `tender-scout-demo` in [`docker-compose.yml`](../docker-compose.yml), whatever the folder of the
 checkout, so these commands touch only its own containers, network and volume.
 
+## Run with real TED data
+
+Start a separate Compose project with its own PostgreSQL volume and no demo seed.
+It serves the web app on <http://localhost:25150> and Keycloak on <http://localhost:28180>.
+The worker reads Polish IT notices from TED at startup and once per hour. This profile
+looks back 31 days by default. Set `TED_LOOKBACK_DAYS` to change the window.
+
+```sh
+mkdir -p artifacts/live-tenders/documents
+docker compose -f docker-compose.yml -f docker-compose.live.yml up -d --build
+```
+
+For SWZ, place the original PDFs and `manifest.csv` in `artifacts/live-tenders/documents` or
+set `DOCUMENTS_FOLDER` to your own folder. Each row associates one PDF with the TED publication
+number and its SHA-256. See [Document import](documents.md#running-an-import) for the manifest format.
+Wait for the worker to start before running the import. Keep the files in the folder for PDF preview.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.live.yml run --rm --build document-import
+```
+
+Sign in with the local demo account described above. The account comes from the development Keycloak
+realm. The procurement records come from TED and the PDFs you import.
+
 ## What the demo holds
 
 `demo-data` loads the invented tenders of [`evals/agent/notices.jsonl`](../evals/agent/notices.jsonl) and the passages of
@@ -52,8 +76,13 @@ nothing, and the way out is `docker compose down --volumes`.
 
 The deadlines are fixed, from 11 December 2026 to 26 February 2027, and the clock is not moved. The calendar on the
 start page shows the deadlines of this week and the next four, so it shows the demo's first deadlines from mid-November
-2026; the inbox lists a tender until its deadline has passed. The documents are passages only: there is no original
-PDF to open, and a citation names the document, the page and the stored passage.
+2026; the inbox lists a tender until its deadline has passed. The demo PDFs in
+[`evals/demo-pdfs`](../evals/demo-pdfs) reproduce the stored passages on their reported pages and are marked
+as demonstrative material. Open them from the notice details or from a citation in the assistant.
+
+To preview original PDFs, set `DOCUMENTS_FOLDER` to the host folder used by the document import. Compose
+mounts it read-only for the API, which opens files by the relative paths saved at import time. For an API
+running without Compose, set `DocumentImport:DocumentsFolder` to the same folder in the API configuration.
 
 ## Models
 

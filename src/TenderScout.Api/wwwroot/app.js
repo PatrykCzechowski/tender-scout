@@ -104,14 +104,58 @@ function addEntry(q, n) {
   const body = el('div', { class: 'ai-body', 'aria-busy': 'true' }, chip);
   log.append(el('div', { class: 'msg ai' }, el('span', { class: 'ai-av' }, icon('spark', 16)), body));
   log.scrollTop = log.scrollHeight;
-  return { body, status };
+  return { body, status, chip };
 }
 
-function finishEntry(entry, ok, ...content) {
-  entry.status.className = ok ? 'st ok' : 'st';
-  entry.status.replaceChildren(...(ok ? [icon('check', 12), 'gotowe'] : ['nie udało się']));
+const stoppedBeforeSearch = reply => ['severalTenders', 'noDocuments', 'fieldConflict'].includes(reply.refusalReason);
+
+// Explain only stages implied by the response. The API does not expose a per-stage trace.
+function explainAsk(reply, message, elapsed) {
+  const steps = el('ol');
+  const step = (title, detail) => steps.append(el('li', null, el('strong', null, title), el('p', null, detail)));
+  if (!reply) {
+    step('Nie udało się uzyskać odpowiedzi', message[0] + '. Nie znamy przebiegu operacji na serwerze.');
+  } else if (stoppedBeforeSearch(reply)) {
+    step('Sprawdzenie ogłoszenia', reply.answer);
+    step('Zatrzymano przed wyszukiwaniem', 'Serwer nie uruchomił modeli AI.');
+  } else {
+    const from = TEXT.tenderFrom[reply.publicationNumberSource];
+    step('Zakres wyszukiwania', reply.publicationNumber
+      ? 'Ogłoszenie ' + reply.publicationNumber + (from ? ' (' + from + ')' : '') + '.'
+      : 'Wszystkie dokumenty w bazie.');
+    step('Znaczenie pytania', 'Model BGE-M3 zamienił pytanie na wektor 1024 liczb.');
+    step('Wyszukiwanie hybrydowe', 'System szukał podobnych znaczeń oraz pasujących słów i liczb. Metoda RRF połączyła oba rankingi.');
+    if (reply.refused) {
+      // noAnswer covers both the similarity gate and unusable model replies.
+      step('Brak odpowiedzi', 'Zabrakło trafnych fragmentów lub model nie zwrócił odpowiedzi z poprawnym wskazaniem źródła.');
+    } else {
+      step('Odpowiedź modelu', 'Model językowy dostał do 5 najlepszych fragmentów, ułożył odpowiedź i wskazał źródła.');
+      step('Dołączenie źródeł', 'Serwer odczytał tekst i numery stron z bazy. Liczba cytatów: ' + reply.citations.length + '.');
+    }
+  }
+  return el('div', { class: 'ask-flow', id: 'flow-' + (++flowCount), hidden: '' },
+    el('div', { class: 'flow-heading' }, el('strong', null, 'Przebieg zapytania'),
+      el('span', null, 'Łącznie ' + (elapsed / 1000).toLocaleString('pl-PL', { maximumFractionDigits: 2 }) + ' s')), steps);
+}
+
+let flowCount = 0;
+function finishEntry(entry, result, elapsed) {
+  const { reply, message } = result;
+  entry.status.className = reply ? 'st ok' : 'st';
+  entry.status.replaceChildren(...(reply ? [icon('check', 12), 'gotowe'] : ['nie udało się']));
+  const flow = explainAsk(reply, message, elapsed);
+  const help = el('button', { type: 'button', class: 'flow-help', 'aria-controls': flow.id,
+    'aria-expanded': 'false', 'aria-label': 'Przebieg zapytania', title: 'Jak przetworzono pytanie?' }, '?');
+  help.addEventListener('click', () => {
+    flow.hidden = !flow.hidden;
+    help.setAttribute('aria-expanded', String(!flow.hidden));
+    if (!flow.hidden && flow.getBoundingClientRect().bottom > log.getBoundingClientRect().bottom) {
+      entry.chip.scrollIntoView({ block: 'start' });
+    }
+  });
+  entry.chip.append(help);
+  entry.body.append(flow, ...(reply ? answerContent(reply, result.number) : [alertBox('alert', message)]));
   entry.body.setAttribute('aria-busy', 'false');
-  entry.body.append(...content);
   log.scrollTop = log.scrollHeight;
 }
 
@@ -119,12 +163,92 @@ function alertBox(kind, [title, detail]) {
   return el('div', { class: kind }, icon('alert', 16), el('div', null, title, el('small', null, detail)));
 }
 
+function previewButton(label, publicationNumber, docId, page) {
+  const button = el('button', { type: 'button', class: 'btn ghost pdf-button' }, icon('doc', 16), label);
+  button.addEventListener('click', () => showPdf(publicationNumber, docId, page));
+  return button;
+}
+
+async function showPdf(publicationNumber, docId, page) {
+  const base = 'notices/' + encodeURIComponent(publicationNumber) + '/documents';
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  const title = el('h2', { id: 'pdf-title' }, 'Dokumenty SWZ');
+  const close = el('button', { type: 'button', class: 'btn ghost', autofocus: '' }, 'Zamknij');
+  const actions = el('div', { class: 'pdf-actions' }, close);
+  const body = el('div', { class: 'pdf-body' });
+  const status = el('p', { class: 'pdf-status', role: 'status' }, 'Sprawdzam dostępność dokumentu…');
+  const dialog = el('dialog', { class: 'pdf-dialog', 'aria-labelledby': title.id },
+    el('header', null, title, actions), status, body);
+  let url;
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    controller.abort();
+    dialog.remove();
+    if (url) URL.revokeObjectURL(url);
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+
+  async function loadPdf(file, sourcePage) {
+    body.replaceChildren();
+    status.textContent = 'Wczytuję PDF…';
+    try {
+      const response = await callApi(base + '/' + encodeURIComponent(file.docId) + '/pdf', options);
+      if (response.status === 404) {
+        status.textContent = 'Plik PDF jest niedostępny.';
+        return;
+      }
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/pdf')) {
+        throw new Error('PDF unavailable');
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      const location = Number.isSafeInteger(sourcePage) && sourcePage > 0 ? url + '#page=' + sourcePage : url;
+      title.textContent = 'Dokument ' + file.docId;
+      status.textContent = file.demo ? 'Materiał demonstracyjny odtworzony z zapisanych fragmentów.' : '';
+      status.hidden = !status.textContent;
+      actions.prepend(el('a', { class: 'btn ghost', href: url, download: file.docId + '.pdf' }, 'Pobierz PDF'));
+      body.append(el('iframe', { class: 'pdf-frame', title: 'Podgląd dokumentu PDF', src: location }));
+    } catch {
+      if (!controller.signal.aborted) status.textContent = 'Nie udało się otworzyć pliku PDF.';
+    }
+  }
+
+  try {
+    const response = await callApi(base, options);
+    if (!response.ok) throw new Error('Document list unavailable');
+    const files = await response.json();
+    if (controller.signal.aborted) return;
+    if (docId || files.length === 1) {
+      const file = docId ? files.find(candidate => candidate.docId === docId) : files[0];
+      if (file) await loadPdf(file, page);
+      else status.textContent = 'Brak pliku PDF dla tego źródła.';
+    } else if (files.length === 0) {
+      status.textContent = 'Nie ma dostępnych plików PDF dla tego przetargu.';
+    } else {
+      status.textContent = 'Wybierz dokument.';
+      const choices = el('ul', { class: 'pdf-choices' });
+      for (const file of files) {
+        const button = el('button', { type: 'button', class: 'btn ghost' }, file.docId);
+        button.addEventListener('click', () => loadPdf(file));
+        choices.append(el('li', null, button));
+      }
+      body.append(choices);
+    }
+  } catch {
+    if (!controller.signal.aborted) status.textContent = 'Nie udało się pobrać listy dokumentów.';
+  }
+}
+
 function sourceRow(c, i) {
   const id = 'src-' + (++sourceCount);
   const shown = v => (v === null || v === undefined || v === '' ? '—' : String(v));
   const quote = el('div', { class: 'quote', id, hidden: '' },
     el('small', null, 'Dokument ' + shown(c.docId) + ', strona ' + shown(c.page)),
-    el('blockquote', { lang: 'pl' }, shown(c.passage)));
+    el('blockquote', { lang: 'pl' }, shown(c.passage)),
+    c.publicationNumber && c.docId ? previewButton('Otwórz PDF na s. ' + shown(c.page), c.publicationNumber, c.docId, c.page) : null);
   const button = el('button', { type: 'button', class: 'cite', 'aria-expanded': 'false', 'aria-controls': id },
     el('span', { class: 'sr' }, 'Fragment źródła ' + (i + 1) + ', '), 's. ' + shown(c.page), icon('chev', 12));
   button.addEventListener('click', () => {
@@ -149,7 +273,7 @@ function answerContent(reply, n) {
   if (reply.refused) {
     // Several tenders in the question, a tender without documents, or another number in the question than in the
     // field: the API's sentence says which, and nothing was searched, so the hint to ask without the number does not apply.
-    const notSearched = ['severalTenders', 'noDocuments', 'fieldConflict'].includes(reply.refusalReason);
+    const notSearched = stoppedBeforeSearch(reply);
     const detail = notSearched ? reply.answer : n ? TEXT.refusedWithNumber : TEXT.refused;
     return [alertBox('alert soft', [notSearched ? TEXT.notSearchedTitle : TEXT.refusedTitle, detail]), ...tenderLine(reply)];
   }
@@ -178,7 +302,7 @@ async function outcome(response, n) {
     const reply = await readJson(response);
     // A conflict between the field and the question asks the user to correct the question, so it comes back too.
     return isReply(reply)
-      ? { ok: true, content: answerContent(reply, n), correct: reply.refusalReason === 'fieldConflict' }
+      ? { reply, number: n, correct: reply.refusalReason === 'fieldConflict' }
       : { message: TEXT.failed };
   }
   if (response.status === 400) {
@@ -219,13 +343,9 @@ async function ask(q, n) {
   if (pending !== request) return; // abandoned by "Nowy czat"
   pending = null;
   send.disabled = false;
-  if (result.ok) {
-    finishEntry(entry, true, ...result.content);
-  } else {
-    finishEntry(entry, false, alertBox('alert', result.message));
-  }
+  finishEntry(entry, result, Date.now() - started);
   // Text typed during the wait stays; a failed question, or one to correct, comes back only into an empty field.
-  if ((!result.ok || result.correct) && question.value.trim() === '') question.value = q;
+  if ((!result.reply || result.correct) && question.value.trim() === '') question.value = q;
   if (currentView() === 'asystent' && !question.hasAttribute('aria-invalid') && !number.hasAttribute('aria-invalid')) question.focus();
   updateSend();
 }
@@ -658,6 +778,7 @@ function renderDetail() {
       fact('Termin ofert', formatDate(n.submissionDeadline), days === null ? null : dueText(days), days !== null && days <= 7),
       fact('Opublikowano', formatDate(n.publicationDate)),
       fact('Kody CPV', n.cpvCodes && n.cpvCodes.length ? n.cpvCodes.join(', ') : '—')),
+    n.hasDocuments ? el('div', null, previewButton('Otwórz SWZ', n.publicationNumber)) : null,
     n.hasDocuments ? askBlock(n) : el('div', { class: 'alert soft' }, icon('alert', 16),
       el('div', null, 'Nie mamy SWZ tego przetargu',
         el('small', null, 'Asystent nie odpowie na pytania o jego dokumenty. Dokumenty trafiają do bazy przez import z manifestu.')))));

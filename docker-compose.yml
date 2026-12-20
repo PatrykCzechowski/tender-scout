@@ -40,6 +40,8 @@ services:
       KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-18180}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME:
+      KC_BOOTSTRAP_ADMIN_PASSWORD:
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
     ports:
@@ -89,6 +91,9 @@ services:
       Agent__Model: ${AGENT_MODEL:-SpeakLeash/bielik-11b-v3.0-instruct:Q4_K_M}
       # Only the API talks to a hosted chat model, so only the API gets its key.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DocumentImport__DocumentsFolder: /documents
+    volumes:
+      - ${DOCUMENTS_FOLDER:-./evals/demo-pdfs}:/documents:ro
     extra_hosts: &host ["host.docker.internal:host-gateway"]
     ports:
       - 127.0.0.1:${API_PORT:-15150}:8080

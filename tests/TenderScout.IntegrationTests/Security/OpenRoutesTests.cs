@@ -64,7 +64,10 @@ public sealed class OpenRoutesTests(PostgresFixture database)
         var ofApi = await ProtectedAsync(apiClient, api.Routes);
         var ofMcp = await ProtectedAsync(mcpClient, mcp.Routes);
 
-        Assert.Equal(["GET /notices", "POST /agent", "POST /ask"], ofApi.Order());
+        Assert.Equal([
+            "GET /notices", "GET /notices/{publicationNumber}/documents",
+            "GET /notices/{publicationNumber}/documents/{docId}/pdf", "POST /agent", "POST /ask",
+        ], ofApi.Order());
         Assert.Equal(["POST /mcp/"], ofMcp);
     }
 
