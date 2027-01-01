@@ -413,6 +413,7 @@ const WEEKDAYS = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 
 
 const dash = { loadedOn: null, day: null, dayRequest: 0 };
 const inbox = { loadedOn: null, filter: 'all', query: '', selected: null, pinned: false, request: 0, timer: 0 };
+let similarPanel = null;
 
 const currentView = () => (location.hash.slice(1) in VIEWS ? location.hash.slice(1) : 'pulpit');
 
@@ -759,6 +760,10 @@ function fact(label, value, note, warn) {
 
 function renderDetail() {
   const n = inbox.selected, pane = $('detail');
+  if (similarPanel && similarPanel.publicationNumber !== n?.publicationNumber) {
+    similarPanel.cancel();
+    similarPanel = null;
+  }
   if (!n) {
     pane.replaceChildren(el('div', { class: 'd-body' }, stateBox(NOTICE_TEXT.noneChosen)));
     return;
@@ -770,6 +775,7 @@ function renderDetail() {
   const link = /^https?:\/\//i.test(n.link || '')
     ? el('a', { class: 'open-offer', href: n.link, target: '_blank', rel: 'noopener noreferrer' }, 'Otwórz w TED', icon('open', 14), el('span', { class: 'sr' }, ' (nowa karta)'))
     : null;
+  similarPanel ??= createSimilarPanel(n.publicationNumber);
   pane.replaceChildren(el('div', { class: 'd-body' },
     el('div', { class: 'd-top' }, back, el('span', { class: 'mono' }, n.publicationNumber), el('span', { 'aria-hidden': 'true' }, '·'),
       el('span', { class: 'mono' }, 'CPV ' + shown(n.mainCpvCode)), link),
@@ -778,10 +784,85 @@ function renderDetail() {
       fact('Termin ofert', formatDate(n.submissionDeadline), days === null ? null : dueText(days), days !== null && days <= 7),
       fact('Opublikowano', formatDate(n.publicationDate)),
       fact('Kody CPV', n.cpvCodes && n.cpvCodes.length ? n.cpvCodes.join(', ') : '—')),
+    similarPanel.section,
     n.hasDocuments ? el('div', null, previewButton('Otwórz SWZ', n.publicationNumber)) : null,
     n.hasDocuments ? askBlock(n) : el('div', { class: 'alert soft' }, icon('alert', 16),
       el('div', null, 'Nie mamy SWZ tego przetargu',
         el('small', null, 'Asystent nie odpowie na pytania o jego dokumenty. Dokumenty trafiają do bazy przez import z manifestu.')))));
+}
+
+function createSimilarPanel(publicationNumber) {
+  const status = el('p', { class: 'similar-status', role: 'status' });
+  const results = el('ol', { class: 'similar-results', hidden: '' });
+  const retry = el('button', { type: 'button', class: 'btn ghost', hidden: '' }, 'Spróbuj ponownie');
+  const content = el('div', { class: 'acc-b', id: 'similarNotices', hidden: '' }, status, results, retry);
+  const button = el('button', { type: 'button', class: 'acc-h', 'aria-controls': content.id, 'aria-expanded': 'false' },
+    'Podobne ogłoszenia', icon('chev', 16));
+  let controller = null;
+  let loaded = false;
+
+  button.addEventListener('click', () => {
+    content.hidden = !content.hidden;
+    button.setAttribute('aria-expanded', String(!content.hidden));
+    if (content.hidden) controller?.abort();
+    else if (!loaded) load();
+  });
+  retry.addEventListener('click', load);
+
+  async function load() {
+    const request = new AbortController();
+    controller = request;
+    if (document.activeElement === retry) button.focus();
+    retry.hidden = true;
+    status.textContent = 'Wczytuję podobne ogłoszenia…';
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(NOTICES_TIMEOUT_MS)]);
+    try {
+      const path = 'notices/' + encodeURIComponent(publicationNumber) + '/similar';
+      const response = await callApi(path, { headers: { Accept: 'application/json' }, signal });
+      if (request.signal.aborted) return;
+      if (response.status === 409) {
+        status.textContent = 'Tytuł tego ogłoszenia nie jest jeszcze gotowy do porównania.';
+        retry.hidden = false;
+        return;
+      }
+      if (response.status === 403 || response.status === 404) {
+        status.textContent = response.status === 403 ? NOTICE_TEXT.forbidden : 'Tego ogłoszenia nie ma już w bazie.';
+        return;
+      }
+      const matches = response.ok ? await readJson(response) : null;
+      if (request.signal.aborted) return;
+      if (!Array.isArray(matches)) throw new Error('unusable reply');
+      results.replaceChildren(...matches.map(similarNoticeItem));
+      results.hidden = matches.length === 0;
+      status.textContent = matches.length === 0
+        ? 'Nie znaleziono podobnych ogłoszeń.'
+        : 'Znaleziono ' + matches.length + ' ' + pl(matches.length, 'ogłoszenie', 'ogłoszenia', 'ogłoszeń') + '.';
+      loaded = true;
+    } catch {
+      if (request.signal.aborted) return;
+      status.textContent = 'Nie udało się pobrać podobnych ogłoszeń.';
+      retry.hidden = false;
+    } finally {
+      if (controller === request) controller = null;
+    }
+  }
+
+  return { publicationNumber, section: el('section', { class: 'acc similar-notices' }, button, content), cancel: () => controller?.abort() };
+}
+
+function similarNoticeItem(notice) {
+  const href = /^https?:\/\//i.test(notice.link || '') ? notice.link
+    : NUMBER_RULE.test(notice.publicationNumber) ? 'https://ted.europa.eu/pl/notice/-/detail/' + notice.publicationNumber : null;
+  const title = notice.title || notice.publicationNumber;
+  const name = href
+    ? el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, title + '\u00a0', icon('open', 13),
+      el('span', { class: 'sr' }, ' (TED, nowa karta)'))
+    : el('span', null, title);
+  return el('li', null, name,
+    el('div', { class: 'similar-meta' },
+      el('span', { class: 'mono' }, notice.publicationNumber),
+      notice.buyerName ? el('span', null, notice.buyerName) : null,
+      el('span', null, notice.submissionDeadline ? 'Termin ofert ' + formatDate(notice.submissionDeadline) : 'Brak terminu ofert')));
 }
 
 function askBlock(n) {
