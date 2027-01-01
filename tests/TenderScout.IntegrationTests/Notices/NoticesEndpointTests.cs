@@ -167,6 +167,167 @@ public sealed class NoticesEndpointTests(PostgresFixture database)
             problem.GetProperty("errors").EnumerateObject().Select(e => e.Name).Order());
     }
 
+    [Fact]
+    public async Task Similar_RanksByCosineAndAppliesLimit_UsingOnlyStoredVectorsFromTheConfiguredModel()
+    {
+        var notices = Enumerable.Range(1, 8).Select(i => Notice($"{100000 + i}-2026", $"Ogłoszenie {i}")).ToArray();
+        var connection = await SeedAsync(notices, []);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var rows = await context.Notices.OrderBy(row => row.PublicationNumber).ToListAsync(Ct);
+            var repository = new NoticeEmbeddingRepository(context);
+            Assert.Equal(6, await repository.SaveAsync("bge-m3", [
+                Embedding(rows[0], 1, 0),
+                Embedding(rows[1], 0, 1),
+                Embedding(rows[2], 2, 0),
+                Embedding(rows[3], 1, 1),
+                Embedding(rows[4], -1, 0),
+                Embedding(rows[5], 0, 0),
+            ], Ct));
+            Assert.Equal(1, await repository.SaveAsync("another-model", [Embedding(rows[6], 1, 0)], Ct));
+        }
+
+        await using var api = CreateApi(connection);
+        using var client = api.CreateClient().WithToken();
+        var all = await client.GetFromJsonAsync<SimilarNotice[]>("/notices/100001-2026/similar", Ct);
+        Assert.NotNull(all);
+        Assert.Equal(["100003-2026", "100004-2026", "100002-2026", "100005-2026"], all.Select(row => row.PublicationNumber));
+        Assert.Equal(1, all[0].Similarity, precision: 6);
+        Assert.Equal(Math.Sqrt(0.5), all[1].Similarity, precision: 6);
+        Assert.Equal(0, all[2].Similarity, precision: 6);
+        Assert.Equal(-1, all[3].Similarity, precision: 6);
+        Assert.Equal("Ogłoszenie 3", all[0].Title);
+
+        var limited = await client.GetFromJsonAsync<SimilarNotice[]>("/notices/100001-2026/similar?limit=1", Ct);
+        Assert.Equivalent(all[0], Assert.Single(limited!), strict: true);
+    }
+
+    [Fact]
+    public async Task Similar_DistinguishesMissingSourceUnusableEmbeddingAndNoMatches()
+    {
+        var connection = await SeedAsync(
+            [Notice("100001-2026"), Notice("100002-2026"), Notice("100003-2026"), Notice("100004-2026")], []);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var rows = await context.Notices.OrderBy(row => row.PublicationNumber).ToListAsync(Ct);
+            var repository = new NoticeEmbeddingRepository(context);
+            await repository.SaveAsync("another-model", [Embedding(rows[1], 1, 0)], Ct);
+            await repository.SaveAsync("bge-m3", [Embedding(rows[2], 0, 0), Embedding(rows[3], 1, 0)], Ct);
+        }
+
+        await using var api = CreateApi(connection);
+        using var client = api.CreateClient().WithToken();
+        foreach (var number in new[] { "100001-2026", "100002-2026", "100003-2026" })
+        {
+            using var unavailable = await client.GetAsync($"/notices/{number}/similar", Ct);
+            Assert.Equal(HttpStatusCode.Conflict, unavailable.StatusCode);
+        }
+
+        using var missing = await client.GetAsync("/notices/999999-2026/similar", Ct);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<SimilarNotice[]>("/notices/100004-2026/similar", Ct))!);
+    }
+
+    [Fact]
+    public async Task Similar_SkipsSourceProcedureAndKeepsOneResultPerKnownProcedure_BeforeApplyingLimit()
+    {
+        var sourceProcedure = Guid.NewGuid();
+        var otherProcedure = Guid.NewGuid();
+        var notices = new[]
+        {
+            Notice("100001-2026") with { ProcedureId = sourceProcedure },
+            Notice("100002-2026", "Korekta") with { ProcedureId = sourceProcedure },
+            Notice("100003-2026") with { ProcedureId = otherProcedure },
+            Notice("100004-2026") with { ProcedureId = otherProcedure },
+            Notice("100005-2026") with { ProcedureId = Guid.NewGuid() },
+            Notice("100006-2026"),
+            Notice("100007-2026"),
+        };
+        var connection = await SeedAsync(notices, []);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var rows = await context.Notices.OrderBy(row => row.PublicationNumber).ToListAsync(Ct);
+            Assert.Equal(7, await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", [
+                Embedding(rows[0], 1, 0), Embedding(rows[1], 1, 0), Embedding(rows[2], 1, 1),
+                Embedding(rows[3], 1, 0), Embedding(rows[4], 1, 0.1f), Embedding(rows[5], 1, 0.2f),
+                Embedding(rows[6], 1, 0.2f),
+            ], Ct));
+        }
+
+        await using var api = CreateApi(connection);
+        using var client = api.CreateClient().WithToken();
+        var matches = await client.GetFromJsonAsync<SimilarNotice[]>("/notices/100001-2026/similar?limit=4", Ct);
+
+        Assert.Equal(["100004-2026", "100005-2026", "100006-2026", "100007-2026"], matches!.Select(match => match.PublicationNumber));
+    }
+
+    [Fact]
+    public async Task Similar_DescriptionVariantFiltersBeforeRankingAndGrouping()
+    {
+        var procedure = Guid.NewGuid();
+        var published = new DateOnly(2026, 12, 1);
+        var openUntil = new DateOnly(2027, 1, 15);
+        var source = Notice("100001-2026", deadline: openUntil, published: published) with
+        {
+            SearchMetadata = new NoticeSearchMetadata("Opis źródła", ["PL91"]),
+        };
+        var valid = source with
+        {
+            PublicationNumber = "100002-2026",
+            ProcedureId = procedure,
+            SearchMetadata = new NoticeSearchMetadata("Opis wykonania na Śląsku", ["PL2", "PL22", "PL22A"]),
+        };
+        var connection = await SeedAsync([
+            source, valid,
+            valid with { PublicationNumber = "100003-2026", SearchMetadata = source.SearchMetadata },
+            valid with { PublicationNumber = "100004-2026", ProcedureId = null, SubmissionDeadline = null },
+            valid with { PublicationNumber = "100005-2026", ProcedureId = null, PublicationDate = published.AddDays(-1) },
+            valid with { PublicationNumber = "100006-2026", ProcedureId = null, SubmissionDeadline = openUntil.AddDays(-10) },
+        ], []);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var stored = await context.Notices.OrderBy(row => row.PublicationNumber).ToListAsync(Ct);
+            var vectors = stored.Select((row, i) =>
+                Embedding(row, 1, i == 1 ? 1 : 0) with { SourceDescription = row.ShortDescription }).ToList();
+            Assert.Equal(6, await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", vectors, Ct, withDescription: true));
+        }
+
+        await using var api = CreateApi(connection);
+        using var client = api.CreateClient().WithToken();
+        using var unreadyTitle = await client.GetAsync("/notices/100001-2026/similar", Ct);
+        Assert.Equal(HttpStatusCode.Conflict, unreadyTitle.StatusCode);
+
+        var matches = await client.GetFromJsonAsync<SimilarNotice[]>(
+            "/notices/100001-2026/similar?variant=title-description&publishedFrom=2026-12-01&publishedTo=2026-12-31"
+            + "&deadlineFrom=2027-01-10&deadlineTo=2027-01-31&region=" + Uri.EscapeDataString("śląskie"), Ct);
+
+        var match = Assert.Single(matches!);
+        Assert.Equal(valid.PublicationNumber, match.PublicationNumber);
+        Assert.Contains("PL22A", match.PerformanceRegions!);
+    }
+
+    [Theory]
+    [InlineData("/notices/invalid/similar", "publicationNumber")]
+    [InlineData("/notices/100001-2026/similar?limit=0", "limit")]
+    [InlineData("/notices/100001-2026/similar?limit=21", "limit")]
+    public async Task Similar_InvalidParameters_ReturnValidationProblem(string url, string parameter)
+    {
+        await using var api = CreateApi("Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=1");
+        using var client = api.CreateClient().WithToken();
+        using var response = await client.GetAsync(url, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.True(problem.GetProperty("errors").TryGetProperty(parameter, out _));
+    }
+
+    private static NoticeEmbedding Embedding(NoticeEntity row, float first, float second)
+    {
+        var vector = new float[NoticeEmbedding.Dimensions];
+        vector[0] = first;
+        vector[1] = second;
+        return new NoticeEmbedding(row.Id, row.Title!, vector);
+    }
+
     private static Notice Notice(
         string number,
         string? title = "Ogłoszenie",

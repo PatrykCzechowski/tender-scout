@@ -158,7 +158,7 @@ public sealed class AgentEvaluationRunner(
                 CaseRun caseRun;
                 try
                 {
-                    var response = await agent.AskAsync(@case.Question, cancellationToken).ConfigureAwait(false);
+                    var response = await agent.AskAsync(@case.Question, cancellationToken, canFindSimilarNotices: true).ConfigureAwait(false);
                     var trajectory = new Trajectory(
                         [.. response.ToolCalls.Select(call => new TrajectoryCall(call.Name, call.Arguments, call.Failed))],
                         response.LimitReached,

@@ -58,6 +58,8 @@ public sealed class ToolContractTests(PostgresFixture database)
             ("search_notices", new { query = "nieistniejące" }),
             ("get_notice", new { publicationNumber = "111111-2026" }),
             ("get_notice", new { publicationNumber = "999999-2026" }),
+            ("find_similar_notices", new { publicationNumber = "111111-2026" }),
+            ("find_similar_notices", new { publicationNumber = "999999-2026" }),
             ("search_tender_documents", new { query = Question }),
             ("search_tender_documents", new { query = Question, publicationNumber = "999999-2026" }),
         ];
@@ -79,6 +81,8 @@ public sealed class ToolContractTests(PostgresFixture database)
 
         await Assert.ThrowsAsync<McpProtocolException>(() => mcp.CallAsync("get_tender_terms"));
         await mcp.CallForErrorAsync("get_notice");
+        await mcp.CallForErrorAsync("find_similar_notices");
+        await mcp.CallForErrorAsync("find_similar_notices", new { publicationNumber = "111111-2026", limit = 21 });
         await mcp.CallForErrorAsync("search_tender_documents", new { limit = 3 });
         await mcp.CallForErrorAsync("search_notices", new { limit = "ten" });
         await mcp.CallForErrorAsync("search_notices", new { limit = (int?)null });
@@ -145,7 +149,7 @@ public sealed class ToolContractTests(PostgresFixture database)
 
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/health", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/alive", Ct)).StatusCode);
-        Assert.Equal(3, (await mcp.Client.ListToolsAsync(cancellationToken: Ct)).Count);
+        Assert.Equal(4, (await mcp.Client.ListToolsAsync(cancellationToken: Ct)).Count);
     }
 
     [Fact]

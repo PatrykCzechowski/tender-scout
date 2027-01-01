@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using TenderScout.Domain.Documents;
+using TenderScout.Domain.Notices;
 
 namespace TenderScout.Infrastructure.Persistence;
 
@@ -31,7 +32,13 @@ public sealed class TenderScoutDbContext(DbContextOptions<TenderScoutDbContext> 
         notice.Property(n => n.PublicationNumber).HasColumnName("publication_number").HasMaxLength(32);
         notice.HasIndex(n => n.PublicationNumber).IsUnique().HasDatabaseName("ux_notices_publication_number");
 
+        notice.Property(n => n.ProcedureId).HasColumnName("procedure_id");
+        notice.HasIndex(n => n.ProcedureId).HasDatabaseName("ix_notices_procedure_id")
+            .HasFilter("procedure_id IS NOT NULL");
+
         notice.Property(n => n.Title).HasColumnName("title");
+        notice.Property(n => n.ShortDescription).HasColumnName("short_description").HasMaxLength(650);
+        notice.Property(n => n.PerformanceRegions).HasColumnName("performance_regions").HasDefaultValueSql("ARRAY[]::text[]");
         notice.Property(n => n.BuyerName).HasColumnName("buyer_name");
         notice.Property(n => n.MainCpvCode).HasColumnName("main_cpv_code").HasMaxLength(16);
         notice.Property(n => n.CpvCodes).HasColumnName("cpv_codes");
@@ -39,6 +46,18 @@ public sealed class TenderScoutDbContext(DbContextOptions<TenderScoutDbContext> 
         notice.HasIndex(n => n.PublicationDate).HasDatabaseName("ix_notices_publication_date");
         notice.Property(n => n.SubmissionDeadline).HasColumnName("submission_deadline");
         notice.Property(n => n.Link).HasColumnName("link");
+        notice.Property(n => n.Embedding).HasColumnName("embedding").HasColumnType($"vector({NoticeEmbedding.Dimensions})");
+        notice.Property(n => n.EmbeddingModel).HasColumnName("embedding_model").HasMaxLength(128);
+        notice.HasIndex(n => n.Embedding)
+            .HasMethod("hnsw")
+            .HasOperators("vector_cosine_ops")
+            .HasDatabaseName("ix_notice_embedding_hnsw");
+        notice.Property(n => n.DescriptionEmbedding).HasColumnName("description_embedding").HasColumnType($"vector({NoticeEmbedding.Dimensions})");
+        notice.Property(n => n.DescriptionEmbeddingModel).HasColumnName("description_embedding_model").HasMaxLength(128);
+        notice.HasIndex(n => n.DescriptionEmbedding)
+            .HasMethod("hnsw")
+            .HasOperators("vector_cosine_ops")
+            .HasDatabaseName("ix_notice_description_embedding_hnsw");
         notice.Property(n => n.CreatedAt).HasColumnName("created_at");
         notice.Property(n => n.UpdatedAt).HasColumnName("updated_at");
     }

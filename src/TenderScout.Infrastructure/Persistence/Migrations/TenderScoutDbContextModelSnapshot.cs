@@ -176,6 +176,24 @@ namespace TenderScout.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<Vector>("DescriptionEmbedding")
+                        .HasColumnType("vector(1024)")
+                        .HasColumnName("description_embedding");
+
+                    b.Property<string>("DescriptionEmbeddingModel")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("description_embedding_model");
+
+                    b.Property<Vector>("Embedding")
+                        .HasColumnType("vector(1024)")
+                        .HasColumnName("embedding");
+
+                    b.Property<string>("EmbeddingModel")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("embedding_model");
+
                     b.Property<string>("Link")
                         .HasColumnType("text")
                         .HasColumnName("link");
@@ -184,6 +202,17 @@ namespace TenderScout.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")
                         .HasColumnName("main_cpv_code");
+
+                    b.PrimitiveCollection<List<string>>("PerformanceRegions")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("performance_regions")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
+
+                    b.Property<Guid?>("ProcedureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("procedure_id");
 
                     b.Property<DateOnly>("PublicationDate")
                         .HasColumnType("date")
@@ -194,6 +223,11 @@ namespace TenderScout.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("publication_number");
+
+                    b.Property<string>("ShortDescription")
+                        .HasMaxLength(650)
+                        .HasColumnType("character varying(650)")
+                        .HasColumnName("short_description");
 
                     b.Property<DateOnly?>("SubmissionDeadline")
                         .HasColumnType("date")
@@ -209,6 +243,22 @@ namespace TenderScout.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_notices");
+
+                    b.HasIndex("DescriptionEmbedding")
+                        .HasDatabaseName("ix_notice_description_embedding_hnsw");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("DescriptionEmbedding"), "hnsw");
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("DescriptionEmbedding"), new[] { "vector_cosine_ops" });
+
+                    b.HasIndex("Embedding")
+                        .HasDatabaseName("ix_notice_embedding_hnsw");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Embedding"), "hnsw");
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("Embedding"), new[] { "vector_cosine_ops" });
+
+                    b.HasIndex("ProcedureId")
+                        .HasDatabaseName("ix_notices_procedure_id")
+                        .HasFilter("procedure_id IS NOT NULL");
 
                     b.HasIndex("PublicationDate")
                         .HasDatabaseName("ix_notices_publication_date");

@@ -9,7 +9,8 @@ with the realm of `keycloak/tender-scout-realm.json`. The decisions are in
 
 | Route or tool | Scope |
 | --- | --- |
-| `GET /notices`; MCP tools `search_notices` and `get_notice` | `notices:read` |
+| `GET /notices`, `GET /notices/{publicationNumber}/similar`; MCP tools `search_notices`, `get_notice` and `find_similar_notices` | `notices:read` |
+| `GET /notices/{publicationNumber}/documents` and `GET /notices/{publicationNumber}/documents/{docId}/pdf` | `documents:ask` |
 | `POST /ask`, `POST /agent`; MCP tool `search_tender_documents` | `documents:ask` |
 | `/mcp` itself | either one |
 | `/health`, `/alive`, the files of the web page, `/openapi/v1.json`, `/scalar` (Development), `/sign-in-settings` | none |
@@ -17,6 +18,8 @@ with the realm of `keycloak/tender-scout-realm.json`. The decisions are in
 A request without a token, or with one that is expired, wrongly signed or made for another issuer or audience, gets
 401 with `WWW-Authenticate: Bearer`. A valid token without the scope gets 403. An MCP client with one scope sees and
 can call only the tools of that scope.
+
+`POST /agent` makes `find_similar_notices` available when its token also has `notices:read`.
 
 Get a token for the machine client from the local Keycloak, with one scope or both, and call the API with it:
 

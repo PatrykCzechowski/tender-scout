@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using Pgvector.EntityFrameworkCore;
 using TenderScout.Domain.Notices;
 using TenderScout.Infrastructure.Persistence;
 
@@ -86,6 +88,101 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Upsert_ProcedureIdentifierArrivesLater_KeepsTheEmbeddingAndSurvivesOlderMessages()
+    {
+        var original = CreateNotice();
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+        await using var context = database.CreateDbContext();
+        await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", [CreateEmbedding(row.Id, original.Title!)], Ct);
+
+        var withProcedure = original with { ProcedureId = Guid.NewGuid() };
+        Assert.Equal(NoticeUpsertResult.Updated, await UpsertAsync(withProcedure));
+        Assert.Equal(NoticeUpsertResult.Unchanged, await UpsertAsync(original));
+
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.Equal(withProcedure.ProcedureId, stored.ToNotice().ProcedureId);
+        Assert.Equal("bge-m3", stored.EmbeddingModel);
+        Assert.NotNull(stored.Embedding);
+    }
+
+    [Fact]
+    public async Task Upsert_DescriptionChanged_InvalidatesOnlyTheDescriptionVectorAndRejectsAnInFlightOldVector()
+    {
+        var original = CreateNotice() with { SearchMetadata = new NoticeSearchMetadata("Pierwotny opis", ["PL22"]) };
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+        await using var context = database.CreateDbContext();
+        var repository = new NoticeEmbeddingRepository(context);
+        var title = CreateEmbedding(row.Id, original.Title!);
+        var oldDescription = title with { SourceDescription = row.ShortDescription };
+        Assert.Equal(1, await repository.SaveAsync("bge-m3", [title], Ct));
+        Assert.Equal(1, await repository.SaveAsync("bge-m3", [oldDescription], Ct, withDescription: true));
+
+        await UpsertAsync(original with { SearchMetadata = new NoticeSearchMetadata("Nowy opis", ["PL22"]) });
+
+        Assert.Equal(0, await repository.SaveAsync("bge-m3", [oldDescription], Ct, withDescription: true));
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.NotNull(stored.Embedding);
+        Assert.Null(stored.DescriptionEmbedding);
+        Assert.Null(stored.DescriptionEmbeddingModel);
+    }
+
+    [Fact]
+    public async Task SaveEmbeddings_TitleChangedAfterRead_SkipsStaleVectorAndSavesCurrentVector()
+    {
+        var original = CreateNotice();
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+
+        var changed = original with { Title = "Zmieniony tytuł" };
+        await UpsertAsync(changed);
+
+        await using var dbContext = database.CreateDbContext();
+        var repository = new NoticeEmbeddingRepository(dbContext);
+        var stale = CreateEmbedding(row.Id, original.Title!);
+        Assert.Equal(0, await repository.SaveAsync("bge-m3", [stale], Ct));
+        Assert.Null((await SingleRowAsync(original.PublicationNumber)).Embedding);
+
+        var current = stale with { SourceText = changed.Title! };
+        Assert.Equal(1, await repository.SaveAsync("bge-m3", [current], Ct));
+        await UpsertAsync(changed with { BuyerName = "Inny zamawiający" });
+
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.Equal("bge-m3", stored.EmbeddingModel);
+        Assert.Equal(current.Vector.ToArray(), stored.Embedding!.ToArray());
+    }
+
+    [Fact]
+    public async Task Upsert_TitleChanged_ClearsVectorSavedAfterImportRead()
+    {
+        var original = CreateNotice();
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+
+        await using var embeddingContext = database.CreateDbContext();
+        var embeddingRepository = new NoticeEmbeddingRepository(embeddingContext);
+        var interceptor = new BeforeSaveInterceptor(async cancellationToken =>
+        {
+            var embedding = CreateEmbedding(row.Id, original.Title!);
+            Assert.Equal(1, await embeddingRepository.SaveAsync("bge-m3", [embedding], cancellationToken));
+        });
+        var options = new DbContextOptionsBuilder<TenderScoutDbContext>()
+            .UseNpgsql(database.ConnectionString, npgsql => npgsql.UseVector())
+            .AddInterceptors(interceptor)
+            .Options;
+        await using var importContext = new TenderScoutDbContext(options);
+
+        var changed = original with { Title = "Zmieniony tytuł" };
+        Assert.Equal(NoticeUpsertResult.Updated, await new NoticeRepository(importContext, _time).UpsertAsync(changed, Ct));
+
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.Equal(changed.Title, stored.Title);
+        Assert.Null(stored.Embedding);
+        Assert.Null(stored.EmbeddingModel);
+    }
+
+    [Fact]
     public async Task NoticesTable_RejectsDuplicatePublicationNumber()
     {
         var number = UniqueNumber();
@@ -109,6 +206,26 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
         Assert.Empty(await dbContext.Database.GetPendingMigrationsAsync(Ct));
     }
 
+    [Fact]
+    public async Task DescriptionRankingMigration_PreservesAnExistingNotice()
+    {
+        var connection = await database.CreateIsolatedDatabaseAsync("20270101171600_AddNoticeProcedureId");
+        await using var context = database.CreateDbContext(connection);
+        var day = DateOnly.FromDateTime(Now.UtcDateTime);
+        var number = UniqueNumber();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO notices (publication_number, title, cpv_codes, publication_date, created_at, updated_at)
+            VALUES ({number}, {"Wcześniejszy tytuł"}, ARRAY[]::text[], {day}, {Now}, {Now})
+            """, Ct);
+
+        await context.Database.MigrateAsync(Ct);
+
+        var row = await context.Notices.AsNoTracking().SingleAsync(n => n.PublicationNumber == number, Ct);
+        Assert.Equal("Wcześniejszy tytuł", row.Title);
+        Assert.Empty(row.PerformanceRegions);
+        Assert.Null(row.DescriptionEmbedding);
+    }
+
     /// <summary>Each upsert runs in its own context, like separate worker runs would.</summary>
     private async Task<NoticeUpsertResult> UpsertAsync(Notice notice)
     {
@@ -124,6 +241,25 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
 
     /// <summary>Tests share one database, so each uses its own publication numbers.</summary>
     private static string UniqueNumber() => $"{Random.Shared.Next(100_000, 999_999)}-{Guid.NewGuid():N}"[..32];
+
+    private static NoticeEmbedding CreateEmbedding(long noticeId, string title)
+    {
+        var vector = new float[NoticeEmbedding.Dimensions];
+        vector[0] = 1;
+        return new NoticeEmbedding(noticeId, title, vector);
+    }
+
+    private sealed class BeforeSaveInterceptor(Func<CancellationToken, Task> beforeSave) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await beforeSave(cancellationToken);
+            return result;
+        }
+    }
 
     private static Notice CreateNotice(string? publicationNumber = null) =>
         new(

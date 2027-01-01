@@ -48,6 +48,55 @@
     }
   },
   {
+    "name": "find_similar_notices",
+    "description": "Finds notices similar to a known notice, best match first. Include any requested publication dates, submission deadlines or region in this call. The filters are applied before semantic ranking.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "publicationNumber": {
+          "description": "TED publication number of the source notice, for example 123456-2026.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum number of similar notices to return, 1 to 20.",
+          "type": "integer",
+          "default": 5
+        },
+        "variant": {
+          "description": "Embedding variant: title or title-description.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "publishedFrom": {
+          "description": "Earliest publication date, inclusive, in yyyy-MM-dd format.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "publishedTo": {
+          "description": "Latest publication date, inclusive, in yyyy-MM-dd format.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "deadlineFrom": {
+          "description": "Earliest submission deadline, inclusive, in yyyy-MM-dd format. For open tenders use today's date.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "deadlineTo": {
+          "description": "Latest submission deadline, inclusive, in yyyy-MM-dd format.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "region": {
+          "description": "Place of performance as a Polish voivodeship name or NUTS code, e.g. śląskie or PL22.",
+          "type": ["string", "null"],
+          "default": null
+        }
+      },
+      "required": ["publicationNumber"]
+    }
+  },
+  {
     "name": "search_tender_documents",
     "description": "Searches the text of the stored tender documents, such as the specification of the terms of a tender (SWZ), and returns the best matching passages, each with the document id, the publication number of its tender, the page and the passage text. Use it for questions about the terms of a tender: the deposit, the award criteria, deadlines or conditions for participation. It returns passages, not an answer, and it returns the closest passages even when none of them answers the question.",
     "inputSchema": {

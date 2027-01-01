@@ -1,0 +1,55 @@
+name: tender-scout-live
+
+services:
+  demo-data:
+    profiles: [demo]
+
+  keycloak:
+    environment:
+      KC_HOSTNAME: http://localhost:28180
+    ports: !override
+      - 127.0.0.1:28180:8080
+
+  api:
+    environment:
+      Authentication__Schemes__Bearer__Authority: http://localhost:28180/realms/tender-scout
+    ports: !override
+      - 127.0.0.1:25150:8080
+    volumes: !override
+      - ${DOCUMENTS_FOLDER:-./artifacts/live-tenders/documents}:/documents:ro
+    depends_on: !override
+      migrations: { condition: service_completed_successfully }
+      keycloak: { condition: service_healthy }
+
+  mcp:
+    environment:
+      Authentication__Schemes__Bearer__Authority: http://localhost:28180/realms/tender-scout
+    ports: !override
+      - 127.0.0.1:25151:8080
+    depends_on: !override
+      migrations: { condition: service_completed_successfully }
+      keycloak: { condition: service_healthy }
+
+  worker:
+    environment:
+      Ingestion__Enabled: "true"
+      Ingestion__LookBackDays: ${TED_LOOKBACK_DAYS:-31}
+      NoticeEmbedding__Enabled: ${NOTICE_EMBEDDING_ENABLED:-true}
+    volumes:
+      - ${DOCUMENTS_FOLDER:-./artifacts/live-tenders/documents}:/documents:ro
+    depends_on: !override
+      migrations: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  document-import:
+    profiles: [import]
+    image: tender-scout-document-import
+    build: { context: ., target: document-import }
+    environment:
+      ConnectionStrings__messaging: amqp://rabbitmq:5672
+      DocumentImport__DocumentsFolder: /documents
+      DocumentImport__ManifestPath: /documents/manifest.csv
+    volumes:
+      - ${DOCUMENTS_FOLDER:-./artifacts/live-tenders/documents}:/documents:ro
+    depends_on:
+      worker: { condition: service_started }

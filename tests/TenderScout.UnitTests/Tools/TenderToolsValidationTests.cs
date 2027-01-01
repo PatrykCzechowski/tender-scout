@@ -14,7 +14,7 @@ public sealed class TenderToolsValidationTests
     /// <summary>One character outside the Basic Multilingual Plane: two .NET characters.</summary>
     private const string Astral = "\U0001F600";
 
-    private readonly TenderTools _tools = new(null!, null!, null!, null!);
+    private readonly TenderTools _tools = new(null!, null!, null!, null!, null!);
 
     [Theory]
     [InlineData("")]

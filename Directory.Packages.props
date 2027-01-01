@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup Label="Authentication">
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- The patch that agrees with the pinned Microsoft.Extensions packages of Infrastructure. -->
     <PackageVersion Include="Microsoft.AspNetCore.Authorization" Version="10.0.13" />
   </ItemGroup>

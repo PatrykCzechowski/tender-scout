@@ -1,5 +1,6 @@
 using Scalar.AspNetCore;
 using TenderScout.Api;
+using TenderScout.Domain.Notices;
 using TenderScout.Infrastructure.Agent;
 using TenderScout.Infrastructure.Answering;
 using TenderScout.Infrastructure.Embeddings;
@@ -22,6 +23,7 @@ builder.Services.AddOpenApi(options => options
 builder.Services.AddChunkEmbeddings();
 builder.Services.AddQuestionAnswering();
 builder.Services.AddScoped<NoticeQueries>();
+builder.Services.AddSingleton<DocumentPreview>();
 builder.Services.AddTenderAgent();
 
 var app = builder.Build();
@@ -79,5 +81,29 @@ app.MapGet("/notices", NoticesEndpoint.HandleAsync)
         "200; total counts every matching notice, whatever the limit. Notices without a deadline come last.")
     .Produces<NoticeList>()
     .ProducesValidationProblem();
+
+app.MapGet("/notices/{publicationNumber}/similar", SimilarNoticesEndpoint.HandleAsync)
+    .RequireAuthorization(Scopes.NoticesRead)
+    .WithSummary("Finds similar notices within the optional dates and place of performance.")
+    .WithDescription("Uses stored title or title-description embeddings from the configured model. Excludes publications " +
+        "of the source procedure and keeps one publication per known TED procedure. limit defaults to 5 and accepts values from 1 to 20.")
+    .Produces<IReadOnlyList<SimilarNotice>>()
+    .ProducesValidationProblem()
+    .ProducesProblem(StatusCodes.Status404NotFound)
+    .ProducesProblem(StatusCodes.Status409Conflict);
+
+app.MapGet("/notices/{publicationNumber}/documents",
+        (string publicationNumber, DocumentPreview preview, TenderScoutDbContext database, CancellationToken ct) =>
+            preview.ListAsync(publicationNumber, database, ct))
+    .RequireAuthorization(Scopes.DocumentsAsk)
+    .WithSummary("Lists documents with a PDF available for preview.");
+
+app.MapGet("/notices/{publicationNumber}/documents/{docId}/pdf",
+        (string publicationNumber, string docId, DocumentPreview preview, TenderScoutDbContext database,
+            HttpContext context, CancellationToken ct) => preview.OpenAsync(publicationNumber, docId, database, context, ct))
+    .RequireAuthorization(Scopes.DocumentsAsk)
+    .WithSummary("Opens a tender document as a PDF.")
+    .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+    .Produces(StatusCodes.Status404NotFound);
 
 app.Run();

@@ -52,7 +52,28 @@ public sealed class TedClientTests
         Assert.Equal(100, body.GetProperty("limit").GetInt32());
         Assert.Equal("ITERATION", body.GetProperty("paginationMode").GetString());
         Assert.Equal("ALL", body.GetProperty("scope").GetString());
-        Assert.Contains("publication-number", body.GetProperty("fields").EnumerateArray().Select(field => field.GetString()));
+        var fields = body.GetProperty("fields").EnumerateArray().Select(field => field.GetString()).ToArray();
+        Assert.Contains("publication-number", fields);
+        Assert.Contains("procedure-identifier", fields);
+        Assert.Contains("description-proc", fields);
+        Assert.Contains("place-of-performance", fields);
+    }
+
+    [Fact]
+    public async Task SearchNoticesAsync_MapsTheSharedProcedureIdentifierAndIgnoresInvalidValues()
+    {
+        var handler = new FakeTedHandler().RespondWithFixture("search-procedure-identifiers.json");
+        using var provider = TedClientFactory.Create(handler);
+
+        var notices = await Client(provider).SearchNoticesAsync(Day, Day, TestContext.Current.CancellationToken);
+
+        var procedureId = Guid.Parse("581ec455-c89d-462a-977b-1cb5fa8bd203");
+        Assert.Equal(procedureId, notices[0].ProcedureId);
+        Assert.Equal(procedureId, notices[1].ProcedureId);
+        Assert.Null(notices[2].ProcedureId);
+        var metadata = Assert.IsType<TenderScout.Domain.Notices.NoticeSearchMetadata>(notices[0].SearchMetadata);
+        Assert.Equal("Usługi chmurowe", metadata.ShortDescription);
+        Assert.Equal(["PL2", "PL22", "PL229", "PL22A"], metadata.PerformanceRegions);
     }
 
     [Fact]
@@ -94,6 +115,7 @@ public sealed class TedClientTests
         Assert.Equal("723810-2026", sparse.PublicationNumber);
         Assert.Equal(Day, sparse.PublicationDate);
         Assert.Null(sparse.Title);
+        Assert.Null(sparse.ProcedureId);
         Assert.Null(sparse.BuyerName);
         Assert.Null(sparse.MainCpvCode);
         Assert.Empty(sparse.CpvCodes);

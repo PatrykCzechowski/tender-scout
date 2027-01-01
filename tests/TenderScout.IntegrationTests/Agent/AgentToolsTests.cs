@@ -1,8 +1,13 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using TenderScout.Domain.Notices;
 using TenderScout.Infrastructure.Agent;
+using TenderScout.Infrastructure.Persistence;
+using TenderScout.Infrastructure.Tools;
+using TenderScout.IntegrationTests.Security;
 using TenderScout.IntegrationTests.Tools;
 
 namespace TenderScout.IntegrationTests.Agent;
@@ -50,6 +55,7 @@ public sealed class AgentToolsTests(PostgresFixture database)
             ("search_notices", new { query = "nieistniejące" }),
             ("get_notice", new { publicationNumber = "111111-2026" }),
             ("get_notice", new { publicationNumber = "999999-2026" }),
+            ("find_similar_notices", new { publicationNumber = "111111-2026" }),
             ("search_tender_documents", new { query = "wadium" }),
         ];
         await using var agent = new AgentTestHost(connection);
@@ -65,6 +71,112 @@ public sealed class AgentToolsTests(PostgresFixture database)
                 JsonNode.DeepEquals(JsonNode.Parse(fromMcp), JsonNode.Parse(agent.Chat.ToolResult($"call-{i + 1}"))),
                 $"{calls[i].Tool}: the model got {agent.Chat.ToolResult($"call-{i + 1}")}, the MCP host returns {fromMcp}");
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SimilarNoticeQuestion_UsesStoredMatchesAsCitableSources(bool modelCitesMatch)
+    {
+        var similar = Servers with { PublicationNumber = "222222-2026", Title = "Serwis serwerów" };
+        var connection = await AgentTestHost.SeedAsync(database, [Servers, similar]);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var rows = await context.Notices.ToListAsync(Ct);
+            var vector = DocumentToolTests.Vector(1, 0);
+            var embeddings = rows.Select(row => new NoticeEmbedding(row.Id, row.Title!, vector)).ToList();
+            Assert.Equal(2, await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", embeddings, Ct));
+        }
+
+        await using var agent = new AgentTestHost(connection);
+        var arguments = new { publicationNumber = Servers.PublicationNumber, limit = 1 };
+        agent.Chat.Calls(("find_similar_notices", arguments)).Text();
+        if (modelCitesMatch)
+        {
+            agent.Chat.Answer("Podobne ogłoszenie to Serwis serwerów.", 1);
+        }
+        else
+        {
+            agent.Chat.Answer("Brak wyników.");
+        }
+
+        var answer = await agent.AskAsync($"Znajdź jedno ogłoszenie podobne do {Servers.PublicationNumber}.");
+
+        Assert.False(answer.Refused);
+        var call = Assert.Single(answer.ToolCalls);
+        Assert.Equal("find_similar_notices", call.Name);
+        Assert.False(call.Failed);
+        Assert.Equal(Servers.PublicationNumber, call.Arguments!.Value.GetProperty("publicationNumber").GetString());
+        Assert.Equal(similar.PublicationNumber, Assert.Single(answer.Notices).PublicationNumber);
+        Assert.Contains(similar.Title!, answer.Answer, StringComparison.Ordinal);
+        Assert.Empty(agent.Generator.Calls);
+        Assert.Contains("find_similar_notices", agent.Chat.Requests[0].Messages.First().Text, StringComparison.Ordinal);
+        var sources = agent.Chat.Requests[^1].Messages.Last().Text;
+        Assert.Contains($"[1] ogłoszenie {similar.PublicationNumber}", sources, StringComparison.Ordinal);
+        Assert.Contains($"Podobieństwo do ogłoszenia {Servers.PublicationNumber}: 1.0000", sources, StringComparison.Ordinal);
+
+        await using var mcp = await McpTestHost.StartAsync(connection, agent.Generator);
+        var result = await mcp.CallAsync<SimilarNoticeToolResult>("find_similar_notices", arguments);
+        Assert.Equal(similar.PublicationNumber, Assert.Single(result.SimilarNotices).PublicationNumber);
+        Assert.Empty(agent.Generator.Calls);
+    }
+
+    [Fact]
+    public async Task SimilarNoticeTool_RequiresNoticesReadInTheAgent()
+    {
+        await using var agent = new AgentTestHost(database.ConnectionString);
+        agent.Chat.Calls(("find_similar_notices", new { publicationNumber = "111111-2026" })).Text();
+        using var client = agent.CreateClient(TestIssuer.Token(Scopes.DocumentsAsk));
+        using var response = await client.PostAsJsonAsync("/agent", new { question = "Znajdź ogłoszenie podobne do 111111-2026." }, Ct);
+        response.EnsureSuccessStatusCode();
+
+        var answer = (await response.Content.ReadFromJsonAsync<AgentResponse>(Ct))!;
+        Assert.True(answer.Refused);
+        Assert.True(Assert.Single(answer.ToolCalls).Failed);
+        Assert.DoesNotContain(agent.Chat.Requests[0].Options!.Tools!.OfType<AIFunction>(), tool => tool.Name == "find_similar_notices");
+    }
+
+    [Theory]
+    [InlineData(null, "2026-11-13")]
+    [InlineData("2026-11-12", "2026-11-13")]
+    [InlineData("2026-11-16", "2026-11-16")]
+    public async Task SimilarNoticeQuestion_KeepsOpenDeadlineEvenIfModelOmitsIt(string? modelDeadline, string effectiveDeadline)
+    {
+        var metadata = new NoticeSearchMetadata("Dostawa serwerów", ["PL2", "PL22"]);
+        var expired = Servers with
+        {
+            PublicationNumber = "222222-2026",
+            SubmissionDeadline = new DateOnly(2026, 11, 12),
+            SearchMetadata = metadata,
+        };
+        var open = expired with { PublicationNumber = "333333-2026", SubmissionDeadline = new DateOnly(2026, 11, 20) };
+        var connection = await AgentTestHost.SeedAsync(database, [Servers with { SearchMetadata = metadata }, expired, open]);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var stored = await context.Notices.ToListAsync(Ct);
+            var vectors = stored.Select(n => new NoticeEmbedding(n.Id, n.Title!, DocumentToolTests.Vector(1, 0), n.ShortDescription)).ToList();
+            Assert.Equal(3, await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", vectors, Ct, withDescription: true));
+        }
+
+        await using var agent = new AgentTestHost(connection);
+        var arguments = new Dictionary<string, object?>
+        {
+            ["publicationNumber"] = Servers.PublicationNumber,
+            ["region"] = "PL22",
+            ["variant"] = "title-description",
+        };
+        if (modelDeadline is not null)
+        {
+            arguments["deadlineFrom"] = modelDeadline;
+        }
+
+        agent.Chat.Calls(("find_similar_notices", arguments)).Text().Answer("Jest podobne ogłoszenie.", 1);
+        var answer = await agent.AskAsync($"Znajdź ogłoszenia podobne do {Servers.PublicationNumber}, na które nadal można złożyć ofertę.");
+
+        var call = Assert.Single(answer.ToolCalls);
+        Assert.False(call.Failed);
+        Assert.Equal(effectiveDeadline, call.Arguments!.Value.GetProperty("deadlineFrom").GetString());
+        Assert.Equal(open.PublicationNumber, Assert.Single(answer.Notices).PublicationNumber);
     }
 
     [Fact]

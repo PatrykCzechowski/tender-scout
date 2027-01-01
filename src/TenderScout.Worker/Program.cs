@@ -18,6 +18,10 @@ builder.Services.AddTedClient();
 builder.Services.AddNoticeIngestion();
 builder.Services.AddDocumentProcessing();
 builder.Services.AddChunkEmbeddings();
+builder.Services.AddOptions<NoticeEmbeddingScheduleOptions>()
+    .BindConfiguration(NoticeEmbeddingScheduleOptions.SectionName)
+    .Validate(options => options.IsValid(), "NoticeEmbedding:Interval must be at least one second and within the supported timer range.")
+    .ValidateOnStart();
 
 var rabbitMq = builder.Configuration.GetConnectionString("messaging")
     ?? throw new InvalidOperationException("Connection string 'messaging' (RabbitMQ) is not configured.");
@@ -35,6 +39,7 @@ builder.Services.AddOpenTelemetry()
     .WithMetrics(metrics => metrics.AddMeter(InstrumentationOptions.MeterName));
 
 builder.Services.AddHostedService<NoticePollingService>();
+builder.Services.AddHostedService<NoticeEmbeddingService>();
 
 var host = builder.Build();
 host.Run();

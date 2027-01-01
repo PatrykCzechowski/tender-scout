@@ -2,7 +2,7 @@
 
 ## MCP server
 
-`TenderScout.Mcp` serves three read-only tools over the [Model Context Protocol](https://modelcontextprotocol.io), so
+`TenderScout.Mcp` serves four read-only tools over the [Model Context Protocol](https://modelcontextprotocol.io), so
 an MCP client can search the stored notices and tender documents. The decisions behind it are in
 [ADR-0005](adr/0005-mcp-server-shared-tools.md).
 
@@ -10,11 +10,12 @@ an MCP client can search the stored notices and tender documents. The decisions 
 | --- | --- | --- |
 | `search_notices` | `query` (words in the title or buyer name, 1-200 characters), `cpvPrefix` (2-8 digits), `deadlineFrom`, `deadlineTo` (dates as `yyyy-MM-dd`), `limit` (1-25, default 10); all optional | Notices, newest first |
 | `get_notice` | `publicationNumber` (for example `123456-2026`), required | One notice with all its CPV codes, or `found: false` |
+| `find_similar_notices` | `publicationNumber` (required), `variant` (`title` or `title-description`), `publishedFrom`, `publishedTo`, `deadlineFrom`, `deadlineTo`, `region`, `limit` (1-20, default 5) | Notices ranked by semantic similarity within the requested filters |
 | `search_tender_documents` | `query` (1-1000 characters, required), `publicationNumber`, `limit` (1-10, default 5) | The best passages from hybrid search, with document, tender and page |
 
 Write the text of a query in Polish, the language of the notices and documents. Invalid input gives an error result
-that names the parameter. The document search needs `bge-m3` on Ollama, like the Worker; the two notice tools work
-without it.
+that names the parameter. Document search calls Ollama. The notice tools read stored data, including the title
+embeddings used by `find_similar_notices`.
 
 The server starts with the AppHost as the `mcp` resource, after the migrations. It speaks Streamable HTTP at `/mcp`:
 take the address of the resource from the dashboard and add `/mcp`. Started alone with
@@ -49,10 +50,27 @@ Every request to `/mcp` needs a token, and each tool the scope of its data; see
 ## Agent
 
 `POST /agent` answers a question that one search cannot answer, for example about the documents of a tender that is
-named only by its title. A chat model first calls the three tools of the [MCP server](#mcp-server), in process, to
+named only by its title. A chat model first calls the tools of the [MCP server](#mcp-server), in process, to
 gather notices and document passages. A second call then answers only from those sources and names the ones it used.
 A model that calls no tool, or finds nothing, gets a refusal instead of an answer from its own knowledge. The
 decisions and the model trial behind it are in [ADR-0006](adr/0006-agent-two-phases-limits.md).
+
+For a question such as "Znajdź ogłoszenia podobne do 123456-2026", the agent can call `find_similar_notices`
+when the token also has `notices:read`. It can cite the matching notices in its answer. If this is the only tool
+call and the model gives no usable answer, the agent shows the stored matches directly.
+
+Similar-notice search uses the [TED procedure identifier](https://docs.ted.europa.eu/eforms/latest/schema/notice-information.html#_procedure_identifier)
+to exclude publications of the source procedure and return the closest publication of each other identified procedure.
+Publications without a procedure identifier are considered individually.
+
+The inbox and `GET /notices/{publicationNumber}/similar` offer the same two embedding variants. The default compares
+titles. The other variant includes up to 650 characters of the Polish procedure description from TED. Both filters
+on dates use inclusive bounds in `yyyy-MM-dd` format. A date filter on submissions excludes notices without a deadline.
+For explicit requests for still-open tenders, the agent applies the current Warsaw date as the earliest deadline
+and keeps a later bound if the model supplies one.
+The region filter accepts a Polish voivodeship name or a NUTS code for the place of performance, such as `PL22` for Śląskie.
+The deadline and the place of performance are evaluated at notice level. A multi-lot notice can contain locations
+and deadlines for different lots.
 
 The agent needs a chat model that can call tools, which the model of `/ask` cannot. It is named by its own setting
 and uses the Ollama server and time limit of `Chat`:

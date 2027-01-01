@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace TenderScout.Domain.Notices;
 
 /// <summary>
@@ -19,4 +21,12 @@ public sealed record Notice(
     IReadOnlyList<string> CpvCodes,
     DateOnly PublicationDate,
     DateOnly? SubmissionDeadline,
-    Uri? Link);
+    Uri? Link)
+{
+    /// <summary>TED eForms BT-04 identifying the procedure shared by its publications.</summary>
+    [JsonIgnore]
+    public Guid? ProcedureId { get; init; }
+
+    [JsonIgnore]
+    public NoticeSearchMetadata? SearchMetadata { get; init; }
+}

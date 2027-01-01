@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Text.RegularExpressions;
 using TenderScout.Domain.Notices;
 
 namespace TenderScout.Infrastructure.Ted;
@@ -7,7 +9,7 @@ namespace TenderScout.Infrastructure.Ted;
 /// Maps TED notices to <see cref="Notice"/>. Optional fields fall back to <see langword="null"/> (or empty);
 /// only a missing publication number or publication date is treated as a broken response.
 /// </summary>
-internal static class TedNoticeMapper
+internal static partial class TedNoticeMapper
 {
     /// <summary>Languages tried in order for multilingual fields before falling back to any available one.</summary>
     private static readonly string[] PreferredLanguages = ["pol", "eng"];
@@ -37,7 +39,15 @@ internal static class TedNoticeMapper
             CpvCodes: cpvCodes,
             PublicationDate: publicationDate,
             SubmissionDeadline: dto.TenderDeadlines?.Select(ParseDate).Where(date => date is not null).Min(),
-            Link: ParseLink(dto.Links));
+            Link: ParseLink(dto.Links))
+        {
+            ProcedureId = Guid.TryParseExact(dto.ProcedureId?.Trim(), "D", out var procedureId) && procedureId != Guid.Empty
+                ? procedureId
+                : null,
+            SearchMetadata = new NoticeSearchMetadata(
+                ShortDescription(PickLanguage(dto.Description)),
+                PerformanceRegions(dto.PlaceOfPerformance)),
+        };
     }
 
     /// <summary>
@@ -79,4 +89,37 @@ internal static class TedNoticeMapper
     }
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    internal const int MaxDescriptionLength = 650;
+
+    internal static string? ShortDescription(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var plain = Markup().Replace(WebUtility.HtmlDecode(value), " ");
+        var text = string.Join(' ', plain.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length > MaxDescriptionLength)
+        {
+            var lastSpace = text.LastIndexOf(' ', MaxDescriptionLength);
+            text = text[..(lastSpace > 0 ? lastSpace : MaxDescriptionLength)];
+        }
+
+        return NullIfBlank(text);
+    }
+
+    internal static string[] PerformanceRegions(IEnumerable<string>? values) =>
+        [.. (values ?? []).Select(value => value.Trim().ToUpperInvariant())
+            .Where(value => PolishNuts().IsMatch(value))
+            .SelectMany(value => Enumerable.Range(3, value.Length - 2).Select(length => value[..length]))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+
+    [GeneratedRegex(@"</?[a-zA-Z][^<>]*>")]
+    private static partial Regex Markup();
+
+    [GeneratedRegex("^PL[0-9A-Z]{1,3}$")]
+    private static partial Regex PolishNuts();
 }

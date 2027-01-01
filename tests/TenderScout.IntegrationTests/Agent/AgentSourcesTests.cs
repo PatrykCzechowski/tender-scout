@@ -149,7 +149,7 @@ public sealed class AgentSourcesTests(PostgresFixture database)
         var gathering = agent.Chat.Requests[0].Options!;
         var answering = agent.Chat.Requests[2].Options!;
         Assert.Equal(
-            (AgentTestHost.AgentModel, 0f, TenderAgent.MaxGatheringTokens, 3, TenderAgent.ContextTokens),
+            (AgentTestHost.AgentModel, 0f, TenderAgent.MaxGatheringTokens, 4, TenderAgent.ContextTokens),
             (gathering.ModelId, gathering.Temperature, gathering.MaxOutputTokens, gathering.Tools!.Count, gathering.AdditionalProperties!["num_ctx"]));
         Assert.Equal(
             (AgentTestHost.AgentModel, 0f, 512, null, TenderAgent.ContextTokens),
