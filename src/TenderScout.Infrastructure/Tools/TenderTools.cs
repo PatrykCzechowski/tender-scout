@@ -32,6 +32,14 @@ public sealed record NoticeSummary(
 /// <summary>The answer of <c>get_notice</c>: the notice, or <c>found: false</c> with a message.</summary>
 public sealed record NoticeResult(bool Found, Notice? Notice, string? Message);
 
+/// <summary>Title matches of a source notice, or the reason why that notice could not be used.</summary>
+public sealed record SimilarNoticeToolResult(
+    string ComparedTo,
+    bool Found,
+    bool Ready,
+    IReadOnlyList<SimilarNotice> SimilarNotices,
+    string? Message);
+
 /// <summary>The passages <c>search_tender_documents</c> found, best first.</summary>
 public sealed record PassageSearchResult(IReadOnlyList<Passage> Passages);
 
@@ -46,15 +54,18 @@ public sealed record Passage(string DocId, string PublicationNumber, int Page, s
 /// <remarks>
 /// Invalid input and an unreachable embedding model are reported with <see cref="McpException"/>, the one exception
 /// whose message is passed on to the caller, so a model can correct its call. The scope on each tool is what a
-/// caller of the MCP host needs; the agent calls the methods in process and is not checked against it.
+/// caller of the MCP host needs. In-process callers control which functions they expose to their model.
 /// </remarks>
 [McpServerToolType]
 public sealed partial class TenderTools(
     NoticeQueries notices,
+    NoticeEmbeddingRepository noticeEmbeddings,
     ChunkEmbeddingRepository chunks,
     IEmbeddingGenerator<string, Embedding<float>> generator,
     IOptions<EmbeddingOptions> embeddingOptions)
 {
+    internal const string FindSimilarNoticesName = "find_similar_notices";
+
     internal const int DefaultNoticeLimit = 10;
     internal const int MaxNoticeLimit = 25;
     internal const int MaxNoticeQueryLength = 200;
@@ -148,6 +159,33 @@ public sealed partial class TenderTools(
             : new NoticeResult(true, notice, null);
     }
 
+    [McpServerTool(Name = FindSimilarNoticesName, UseStructuredContent = true, ReadOnly = true)]
+    [Authorize(Policy = Scopes.NoticesRead)]
+    [Description(
+        "Finds notices with titles similar to a known notice, best match first. Use it when the question asks " +
+        "for tenders similar to a specific notice. Results compare titles using stored embeddings. " +
+        "When the source notice is missing or its embedding is unavailable, the result says why.")]
+    public async Task<SimilarNoticeToolResult> FindSimilarNoticesAsync(
+        [Description("TED publication number of the source notice, for example 123456-2026.")]
+        string publicationNumber,
+        [Description("Maximum number of similar notices to return, 1 to 20.")]
+        int limit = NoticeEmbeddingRepository.DefaultSimilarLimit,
+        CancellationToken cancellationToken = default)
+    {
+        var number = PublicationNumber(publicationNumber, nameof(publicationNumber))
+            ?? throw new McpException($"{nameof(publicationNumber)} is required.");
+        CheckLimit(limit, NoticeEmbeddingRepository.MaxSimilarResults);
+
+        var result = await noticeEmbeddings.FindSimilarAsync(number, embeddingOptions.Value.Model, limit, cancellationToken)
+            .ConfigureAwait(false);
+        return result switch
+        {
+            null => new(number, false, false, [], $"No notice with the publication number {number} is stored."),
+            { Ready: false } => new(number, true, false, [], "The source notice has no usable title embedding for the configured model."),
+            _ => new(number, true, true, result.Notices, null),
+        };
+    }
+
     [McpServerTool(Name = "search_tender_documents", UseStructuredContent = true, ReadOnly = true)]
     [Authorize(Policy = Scopes.DocumentsAsk)]
     [Description(
@@ -229,7 +267,7 @@ public sealed partial class TenderTools(
             : throw new McpException($"{parameter} must have 1 to {maxLength} characters.");
     }
 
-    private static string? PublicationNumber(string? value, string parameter)
+    public static string? PublicationNumber(string? value, string parameter)
     {
         var number = Trimmed(value, parameter);
         return number is null || PublicationNumberPattern().IsMatch(number)

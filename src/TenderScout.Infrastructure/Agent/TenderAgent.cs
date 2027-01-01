@@ -7,6 +7,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
+using TenderScout.Domain.Notices;
 using TenderScout.Infrastructure.Answering;
 using TenderScout.Infrastructure.Tools;
 
@@ -67,6 +68,9 @@ public sealed partial class TenderAgent(
         Jesteś asystentem, który odpowiada na pytania o zamówienia publiczne.
         Odpowiadaj po polsku i wyłącznie na podstawie podanych źródeł: ogłoszeń i fragmentów dokumentów.
         Każde źródło dotyczy tylko ogłoszenia o numerze podanym przy tym źródle.
+        Podobieństwo tytułów pozwala polecić ogłoszenia o podobnym temacie. Warunki przetargu podawaj tylko wtedy, gdy są w źródłach.
+        Gdy użytkownik prosi o listę podobnych ogłoszeń, w polu "answer" wypisz ich numery TED i tytuły od najwyższego podobieństwa.
+        Podaj tyle pozycji, o ile prosi użytkownik, lub wszystkie dostępne, gdy jest ich mniej. W "citations" uwzględnij każde wymienione ogłoszenie.
         W polu "citations" podaj numery źródeł z nawiasów kwadratowych, na których opierasz odpowiedź, a nie numery stron ani ogłoszeń.
         Jeśli źródła nie zawierają odpowiedzi, zwróć pustą listę "citations".
         Zwróć wyłącznie JSON zgodny ze schematem: {{QuestionAnswerer.AnswerSchema}}
@@ -79,14 +83,14 @@ public sealed partial class TenderAgent(
     private static readonly string[] DaysOfWeek = ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"];
 
     /// <exception cref="Exception">A model could not be reached; see <see cref="QuestionAnswerer.IsUnavailable"/>.</exception>
-    public async Task<AgentResponse> AskAsync(string question, CancellationToken cancellationToken)
+    public async Task<AgentResponse> AskAsync(string question, CancellationToken cancellationToken, bool canFindSimilarNotices = false)
     {
         var started = timeProvider.GetTimestamp();
         var run = new Run();
         var outcome = "failed";
         try
         {
-            await GatherAsync(question, run, cancellationToken).ConfigureAwait(false);
+            await GatherAsync(question, run, canFindSimilarNotices, cancellationToken).ConfigureAwait(false);
             var response = await AnswerAsync(question, run, cancellationToken).ConfigureAwait(false);
             outcome = response.Refused ? "refused" : "answered";
             return response;
@@ -111,7 +115,7 @@ public sealed partial class TenderAgent(
     }
 
     /// <summary>Lets the model call tools until it stops asking, or until a limit ends the gathering.</summary>
-    private async Task GatherAsync(string question, Run run, CancellationToken cancellationToken)
+    private async Task GatherAsync(string question, Run run, bool canFindSimilarNotices, CancellationToken cancellationToken)
     {
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timeProvider.GetUtcNow(), Poland).DateTime);
 
@@ -119,13 +123,19 @@ public sealed partial class TenderAgent(
         var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
         var instructions = string.Format(
             CultureInfo.InvariantCulture, GatheringPrompt, today, DaysOfWeek[(int)today.DayOfWeek], monday, monday.AddDays(6), monday.AddDays(7), monday.AddDays(13));
+        if (canFindSimilarNotices)
+        {
+            instructions += "\nGdy użytkownik prosi o ogłoszenia podobne do konkretnego przetargu, użyj find_similar_notices z jego numerem. "
+                + "Jeśli znasz tylko jego tytuł, najpierw ustal numer przez search_notices.";
+        }
+
         List<ChatMessage> messages = [new(ChatRole.System, instructions), new(ChatRole.User, question)];
         var chatOptions = new ChatOptions
         {
             ModelId = options.Value.Model,
             Temperature = 0,
             MaxOutputTokens = MaxGatheringTokens,
-            Tools = [.. tools.AsFunctions()],
+            Tools = [.. tools.AsFunctions().Where(tool => canFindSimilarNotices || tool.Name != TenderTools.FindSimilarNoticesName)],
             AdditionalProperties = new() { ["num_ctx"] = ContextTokens },
         };
 
@@ -216,13 +226,20 @@ public sealed partial class TenderAgent(
         chatOptions.ModelId = options.Value.Model;
         chatOptions.AdditionalProperties!["num_ctx"] = ContextTokens;
         var response = await chatClient
-            .GetResponseAsync(BuildAnsweringMessages(question, notices, passages), chatOptions, cancellationToken)
+            .GetResponseAsync(BuildAnsweringMessages(question, notices, passages, run.TitleSimilarities), chatOptions, cancellationToken)
             .ConfigureAwait(false);
 
         var reply = QuestionAnswerer.Parse(response.Text);
         var numbers = (reply?.Citations ?? []).Where(n => n >= 1 && n <= run.SourcesUsed).ToHashSet();
         if (numbers.Count == 0 || string.IsNullOrWhiteSpace(reply?.Answer))
         {
+            if (notices.Count > 0 && run.ToolCalls is [{ Name: TenderTools.FindSimilarNoticesName, Failed: false }])
+            {
+                var matches = string.Join('\n', notices.Select(notice => $"- {notice.PublicationNumber} — {notice.Title}"));
+                return new AgentResponse(
+                    false, $"Ogłoszenia o najbardziej podobnych tytułach:\n{matches}", [], notices, run.LimitReached, run.ToolCalls);
+            }
+
             return refusal;
         }
 
@@ -236,14 +253,23 @@ public sealed partial class TenderAgent(
             run.ToolCalls);
     }
 
-    private static List<ChatMessage> BuildAnsweringMessages(string question, List<NoticeSummary> notices, List<Passage> passages)
+    private static List<ChatMessage> BuildAnsweringMessages(
+        string question,
+        List<NoticeSummary> notices,
+        List<Passage> passages,
+        Dictionary<(string Match, string ComparedTo), double> titleSimilarities)
     {
         var prompt = new StringBuilder().Append("Pytanie: ").AppendLine(question).AppendLine().AppendLine("Źródła:");
         var number = 0;
         foreach (var n in notices)
         {
-            prompt.AppendLine(CultureInfo.InvariantCulture, $"[{++number}] ogłoszenie {n.PublicationNumber}: tytuł: {n.Title ?? "brak"}; zamawiający: {n.BuyerName ?? "brak"}; główny kod CPV: {n.MainCpvCode ?? "brak"}; opublikowano: {n.PublicationDate:yyyy-MM-dd}; termin składania ofert: {n.SubmissionDeadline?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "brak"}")
-                .AppendLine();
+            prompt.AppendLine(CultureInfo.InvariantCulture, $"[{++number}] ogłoszenie {n.PublicationNumber}: tytuł: {n.Title ?? "brak"}; zamawiający: {n.BuyerName ?? "brak"}; główny kod CPV: {n.MainCpvCode ?? "brak"}; opublikowano: {n.PublicationDate:yyyy-MM-dd}; termin składania ofert: {n.SubmissionDeadline?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "brak"}");
+            foreach (var (pair, similarity) in titleSimilarities.Where(entry => entry.Key.Match == n.PublicationNumber))
+            {
+                prompt.AppendLine(CultureInfo.InvariantCulture, $"Podobieństwo tytułu do ogłoszenia {pair.ComparedTo}: {similarity:F4}");
+            }
+
+            prompt.AppendLine();
         }
 
         foreach (var p in passages)
@@ -269,6 +295,8 @@ public sealed partial class TenderAgent(
 
         public List<Passage> Passages { get; } = [];
 
+        public Dictionary<(string Match, string ComparedTo), double> TitleSimilarities { get; } = [];
+
         public List<AgentToolCall> ToolCalls { get; } = [];
 
         /// <summary>The calls of the model's last reply that are not yet in <see cref="ToolCalls"/>, in its order.</summary>
@@ -292,13 +320,26 @@ public sealed partial class TenderAgent(
             var sources = toolResult.Deserialize<Sources>(TenderTools.SerializerOptions)!;
             foreach (var notice in (sources.Notices ?? []).Append(sources.Notice).OfType<NoticeSummary>())
             {
-                if (!Notices.Exists(n => n.PublicationNumber == notice.PublicationNumber))
-                {
-                    Notices.Add(notice);
-                }
+                KeepNotice(notice);
+            }
+
+            foreach (var match in sources.SimilarNotices ?? [])
+            {
+                KeepNotice(new NoticeSummary(
+                    match.PublicationNumber, match.Title, match.BuyerName, match.MainCpvCode,
+                    match.PublicationDate, match.SubmissionDeadline, match.Link is null ? null : new Uri(match.Link)));
+                TitleSimilarities.TryAdd((match.PublicationNumber, sources.ComparedTo!), match.Similarity);
             }
 
             Passages.AddRange((sources.Passages ?? []).Except(Passages));
+        }
+
+        private void KeepNotice(NoticeSummary notice)
+        {
+            if (!Notices.Exists(n => n.PublicationNumber == notice.PublicationNumber))
+            {
+                Notices.Add(notice);
+            }
         }
 
         /// <summary>
@@ -322,8 +363,13 @@ public sealed partial class TenderAgent(
             LogToolCall(logger, failure, call.Name, argumentsText, durationMs, failed);
         }
 
-        /// <summary>The fields of the three tool results that hold sources; a result has one of them.</summary>
-        private sealed record Sources(List<NoticeSummary>? Notices, NoticeSummary? Notice, List<Passage>? Passages);
+        /// <summary>The fields of tool results that carry sources or describe a match.</summary>
+        private sealed record Sources(
+            List<NoticeSummary>? Notices,
+            NoticeSummary? Notice,
+            List<Passage>? Passages,
+            List<SimilarNotice>? SimilarNotices,
+            string? ComparedTo);
     }
 
     /// <summary>

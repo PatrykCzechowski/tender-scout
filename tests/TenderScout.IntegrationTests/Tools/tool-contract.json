@@ -48,6 +48,25 @@
     }
   },
   {
+    "name": "find_similar_notices",
+    "description": "Finds notices with titles similar to a known notice, best match first. Use it when the question asks for tenders similar to a specific notice. Results compare titles using stored embeddings. When the source notice is missing or its embedding is unavailable, the result says why.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "publicationNumber": {
+          "description": "TED publication number of the source notice, for example 123456-2026.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum number of similar notices to return, 1 to 20.",
+          "type": "integer",
+          "default": 5
+        }
+      },
+      "required": ["publicationNumber"]
+    }
+  },
+  {
     "name": "search_tender_documents",
     "description": "Searches the text of the stored tender documents, such as the specification of the terms of a tender (SWZ), and returns the best matching passages, each with the document id, the publication number of its tender, the page and the passage text. Use it for questions about the terms of a tender: the deposit, the award criteria, deadlines or conditions for participation. It returns passages, not an answer, and it returns the closest passages even when none of them answers the question.",
     "inputSchema": {

@@ -1,6 +1,9 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using TenderScout.Infrastructure.Agent;
 using TenderScout.Infrastructure.Answering;
+using TenderScout.Infrastructure.Tools;
 
 namespace TenderScout.Api;
 
@@ -16,6 +19,8 @@ public static partial class AgentEndpoint
     public static async Task<IResult> HandleAsync(
         AgentRequest request,
         TenderAgent agent,
+        ClaimsPrincipal user,
+        IAuthorizationService authorization,
         IOptions<AgentOptions> options,
         ILogger<TenderAgent> logger,
         CancellationToken cancellationToken)
@@ -38,7 +43,8 @@ public static partial class AgentEndpoint
 
         try
         {
-            return Results.Ok(await agent.AskAsync(question, cancellationToken));
+            var canFindSimilarNotices = (await authorization.AuthorizeAsync(user, Scopes.NoticesRead)).Succeeded;
+            return Results.Ok(await agent.AskAsync(question, cancellationToken, canFindSimilarNotices));
         }
         catch (Exception exception) when (QuestionAnswerer.IsUnavailable(exception, cancellationToken))
         {

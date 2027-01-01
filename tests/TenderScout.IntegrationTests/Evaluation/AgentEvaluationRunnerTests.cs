@@ -46,7 +46,7 @@ public sealed class AgentEvaluationRunnerTests(PostgresFixture database) : IDisp
 
         Assert.Equal(0, exitCode);
         Assert.Equal(set.Cases.SelectMany(c => Enumerable.Repeat(c.Question, 3)), _chat.Requests.Select(r => r.Messages[1].Text));
-        Assert.All(_chat.Requests, request => Assert.Equal((SyntheticSetDatabase.AgentModel, 3), (request.Options!.ModelId, request.Options.Tools!.Count)));
+        Assert.All(_chat.Requests, request => Assert.Equal((SyntheticSetDatabase.AgentModel, 4), (request.Options!.ModelId, request.Options.Tools!.Count)));
         await using var dbContext = database.CreateDbContext(connection);
         Assert.Equal((10, 5, 30), (await dbContext.Notices.CountAsync(Ct), await dbContext.Documents.CountAsync(Ct), await dbContext.DocumentChunks.CountAsync(Ct)));
 

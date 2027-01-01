@@ -66,7 +66,8 @@ public sealed class OpenRoutesTests(PostgresFixture database)
 
         Assert.Equal([
             "GET /notices", "GET /notices/{publicationNumber}/documents",
-            "GET /notices/{publicationNumber}/documents/{docId}/pdf", "POST /agent", "POST /ask",
+            "GET /notices/{publicationNumber}/documents/{docId}/pdf", "GET /notices/{publicationNumber}/similar",
+            "POST /agent", "POST /ask",
         ], ofApi.Order());
         Assert.Equal(["POST /mcp/"], ofMcp);
     }
@@ -97,7 +98,13 @@ public sealed class OpenRoutesTests(PostgresFixture database)
         Assert.Equal(
             """{"type":"http","scheme":"bearer","bearerFormat":"JWT"}""",
             JsonSerializer.Serialize(document.GetProperty("components").GetProperty("securitySchemes").GetProperty("bearer")));
-        foreach (var (path, method, scope) in new[] { ("/ask", "post", Scopes.DocumentsAsk), ("/agent", "post", Scopes.DocumentsAsk), ("/notices", "get", Scopes.NoticesRead) })
+        foreach (var (path, method, scope) in new[]
+        {
+            ("/ask", "post", Scopes.DocumentsAsk),
+            ("/agent", "post", Scopes.DocumentsAsk),
+            ("/notices", "get", Scopes.NoticesRead),
+            ("/notices/{publicationNumber}/similar", "get", Scopes.NoticesRead),
+        })
         {
             var operation = document.GetProperty("paths").GetProperty(path).GetProperty(method);
             Assert.Equal($$"""[{"bearer":["{{scope}}"]}]""", JsonSerializer.Serialize(operation.GetProperty("security")));

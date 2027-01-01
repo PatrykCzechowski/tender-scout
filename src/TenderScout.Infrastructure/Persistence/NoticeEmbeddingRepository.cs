@@ -1,17 +1,29 @@
 using Microsoft.EntityFrameworkCore;
 using Pgvector;
+using Pgvector.EntityFrameworkCore;
 using TenderScout.Domain.Notices;
 
 namespace TenderScout.Infrastructure.Persistence;
 
 public sealed class NoticeEmbeddingRepository(TenderScoutDbContext dbContext)
 {
-    public async Task<IReadOnlyList<NoticeToEmbed>> GetPendingAsync(
+    public const int DefaultSimilarLimit = 5;
+    public const int MaxSimilarResults = 20;
+
+    public Task<IReadOnlyList<NoticeToEmbed>> GetPendingAsync(
         string model,
         int limit,
         CancellationToken cancellationToken = default) =>
+        GetPendingAfterAsync(model, limit, 0, cancellationToken);
+
+    internal async Task<IReadOnlyList<NoticeToEmbed>> GetPendingAfterAsync(
+        string model,
+        int limit,
+        long afterNoticeId,
+        CancellationToken cancellationToken) =>
         await dbContext.Notices
             .AsNoTracking()
+            .Where(n => n.Id > afterNoticeId)
             .Where(n => !string.IsNullOrWhiteSpace(n.Title))
             .Where(n => n.Embedding == null || n.EmbeddingModel != model)
             .OrderBy(n => n.Id)
@@ -19,6 +31,60 @@ public sealed class NoticeEmbeddingRepository(TenderScoutDbContext dbContext)
             .Select(n => new NoticeToEmbed(n.Id, n.Title!))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+
+    /// <summary>
+    /// Finds similar notices for an existing publication number. A missing source returns <see langword="null"/>.
+    /// The source and matches are read by one statement, so they use the same snapshot of the stored titles.
+    /// </summary>
+    public async Task<SimilarNoticeSearchResult?> FindSimilarAsync(
+        string publicationNumber,
+        string model,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(publicationNumber);
+        ArgumentException.ThrowIfNullOrWhiteSpace(model);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, MaxSimilarResults);
+
+        var source = dbContext.Notices.AsNoTracking()
+            .Where(n => n.PublicationNumber == publicationNumber)
+            .Select(n => new
+            {
+                n.Id,
+                n.Embedding,
+                // A zero vector has undefined cosine distance, even when compared with itself.
+                Ready = n.Embedding != null && n.EmbeddingModel == model && n.Embedding.CosineDistance(n.Embedding) <= 2,
+            });
+
+        return await source.Select(n => new SimilarNoticeSearchResult(
+                n.Ready,
+                dbContext.Notices.Where(candidate => n.Ready && candidate.Id != n.Id
+                        && candidate.Embedding != null && candidate.EmbeddingModel == model)
+                    .Select(candidate => new
+                    {
+                        candidate.Id,
+                        candidate.PublicationNumber,
+                        candidate.Title,
+                        candidate.BuyerName,
+                        candidate.MainCpvCode,
+                        candidate.PublicationDate,
+                        candidate.SubmissionDeadline,
+                        candidate.Link,
+                        Distance = candidate.Embedding!.CosineDistance(n.Embedding!),
+                    })
+                    // A zero vector has undefined cosine distance; PostgreSQL orders its NaN above 2.
+                    .Where(match => match.Distance <= 2)
+                    .OrderBy(match => match.Distance)
+                    .ThenBy(match => match.Id)
+                    .Take(limit)
+                    .Select(match => new SimilarNotice(
+                        match.PublicationNumber, match.Title, match.BuyerName, match.MainCpvCode, match.PublicationDate,
+                        match.SubmissionDeadline, match.Link, 1 - match.Distance))
+                    .ToList()))
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     /// <summary>Saves a batch and returns the number of updated rows. Missing notices and changed titles are skipped.</summary>
     public Task<int> SaveAsync(

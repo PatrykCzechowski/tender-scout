@@ -19,6 +19,7 @@
     <ProjectReference Include="..\..\src\TenderScout.Infrastructure\TenderScout.Infrastructure.csproj" />
     <!-- An alias, because the API and the MCP host both have a Program class. -->
     <ProjectReference Include="..\..\src\TenderScout.Mcp\TenderScout.Mcp.csproj" Aliases="McpHost" />
+    <ProjectReference Include="..\..\src\TenderScout.Worker\TenderScout.Worker.csproj" Aliases="WorkerHost" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Evaluation\*.jsonl" CopyToOutputDirectory="PreserveNewest" />

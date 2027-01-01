@@ -135,6 +135,8 @@ services:
       Embedding__Model: bge-m3
       # Off, so the demo holds the invented data only. True fetches real notices from TED every hour.
       Ingestion__Enabled: ${INGESTION_ENABLED:-false}
+      NoticeEmbedding__Enabled: ${NOTICE_EMBEDDING_ENABLED:-false}
+      NoticeEmbedding__Interval: ${NOTICE_EMBEDDING_INTERVAL:-00:05:00}
     extra_hosts: *host
     depends_on:
       demo-data: { condition: service_completed_successfully }

@@ -34,6 +34,7 @@ services:
     environment:
       Ingestion__Enabled: "true"
       Ingestion__LookBackDays: ${TED_LOOKBACK_DAYS:-31}
+      NoticeEmbedding__Enabled: ${NOTICE_EMBEDDING_ENABLED:-true}
     volumes:
       - ${DOCUMENTS_FOLDER:-./artifacts/live-tenders/documents}:/documents:ro
     depends_on: !override

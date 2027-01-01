@@ -1,5 +1,6 @@
 using Scalar.AspNetCore;
 using TenderScout.Api;
+using TenderScout.Domain.Notices;
 using TenderScout.Infrastructure.Agent;
 using TenderScout.Infrastructure.Answering;
 using TenderScout.Infrastructure.Embeddings;
@@ -80,6 +81,15 @@ app.MapGet("/notices", NoticesEndpoint.HandleAsync)
         "200; total counts every matching notice, whatever the limit. Notices without a deadline come last.")
     .Produces<NoticeList>()
     .ProducesValidationProblem();
+
+app.MapGet("/notices/{publicationNumber}/similar", SimilarNoticesEndpoint.HandleAsync)
+    .RequireAuthorization(Scopes.NoticesRead)
+    .WithSummary("Finds notices whose titles are most similar to this notice's title.")
+    .WithDescription("Uses stored embeddings from the configured model. limit defaults to 5 and accepts values from 1 to 20.")
+    .Produces<IReadOnlyList<SimilarNotice>>()
+    .ProducesValidationProblem()
+    .ProducesProblem(StatusCodes.Status404NotFound)
+    .ProducesProblem(StatusCodes.Status409Conflict);
 
 app.MapGet("/notices/{publicationNumber}/documents",
         (string publicationNumber, DocumentPreview preview, TenderScoutDbContext database, CancellationToken ct) =>

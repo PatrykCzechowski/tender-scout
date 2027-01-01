@@ -48,6 +48,9 @@ It serves the web app on <http://localhost:25150> and Keycloak on <http://localh
 The worker reads Polish IT notices from TED at startup and once per hour. This profile
 looks back 31 days by default. Set `TED_LOOKBACK_DAYS` to change the window.
 
+The worker also generates title embeddings with the configured Ollama model at startup and every five minutes.
+If the model is unavailable, the worker retries on the next tick and TED ingestion continues.
+
 ```sh
 mkdir -p artifacts/live-tenders/documents
 docker compose -f docker-compose.yml -f docker-compose.live.yml up -d --build
@@ -113,6 +116,8 @@ ignores; [`.env.example`](../.env.example) lists them.
 | `AGENT_MODEL` | `SpeakLeash/bielik-11b-v3.0-instruct:Q4_K_M` | The model of `POST /agent`, which must call tools |
 | `OPENROUTER_API_KEY` | empty | The key for hosted chat; only the API gets it |
 | `INGESTION_ENABLED` | `false` | `true` fetches real notices from TED |
+| `NOTICE_EMBEDDING_ENABLED` | `false` in demo, `true` in live | Enable automatic embedding of notice titles |
+| `NOTICE_EMBEDDING_INTERVAL` | `00:05:00` | Time between scheduled title embedding runs |
 | `API_PORT`, `MCP_PORT`, `KEYCLOAK_PORT` | `15150`, `15151`, `18180` | The ports on `127.0.0.1` |
 
 For example, with Ollama on another machine: `OLLAMA_ENDPOINT=http://<ollama-host>:11434 docker compose up`.
