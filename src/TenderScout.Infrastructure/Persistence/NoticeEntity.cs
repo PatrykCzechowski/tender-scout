@@ -1,3 +1,4 @@
+using Pgvector;
 using TenderScout.Domain.Notices;
 
 namespace TenderScout.Infrastructure.Persistence;
@@ -24,6 +25,10 @@ public sealed class NoticeEntity
     public DateOnly? SubmissionDeadline { get; set; }
 
     public string? Link { get; set; }
+
+    public Vector? Embedding { get; set; }
+
+    public string? EmbeddingModel { get; set; }
 
     public DateTimeOffset CreatedAt { get; init; }
 

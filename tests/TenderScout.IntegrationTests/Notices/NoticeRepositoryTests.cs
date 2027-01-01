@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using Pgvector.EntityFrameworkCore;
 using TenderScout.Domain.Notices;
 using TenderScout.Infrastructure.Persistence;
 
@@ -86,6 +88,60 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task SaveEmbeddings_TitleChangedAfterRead_SkipsStaleVectorAndSavesCurrentVector()
+    {
+        var original = CreateNotice();
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+
+        var changed = original with { Title = "Zmieniony tytuł" };
+        await UpsertAsync(changed);
+
+        await using var dbContext = database.CreateDbContext();
+        var repository = new NoticeEmbeddingRepository(dbContext);
+        var stale = CreateEmbedding(row.Id, original.Title!);
+        Assert.Equal(0, await repository.SaveAsync("bge-m3", [stale], Ct));
+        Assert.Null((await SingleRowAsync(original.PublicationNumber)).Embedding);
+
+        var current = stale with { SourceText = changed.Title! };
+        Assert.Equal(1, await repository.SaveAsync("bge-m3", [current], Ct));
+        await UpsertAsync(changed with { BuyerName = "Inny zamawiający" });
+
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.Equal("bge-m3", stored.EmbeddingModel);
+        Assert.Equal(current.Vector.ToArray(), stored.Embedding!.ToArray());
+    }
+
+    [Fact]
+    public async Task Upsert_TitleChanged_ClearsVectorSavedAfterImportRead()
+    {
+        var original = CreateNotice();
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+
+        await using var embeddingContext = database.CreateDbContext();
+        var embeddingRepository = new NoticeEmbeddingRepository(embeddingContext);
+        var interceptor = new BeforeSaveInterceptor(async cancellationToken =>
+        {
+            var embedding = CreateEmbedding(row.Id, original.Title!);
+            Assert.Equal(1, await embeddingRepository.SaveAsync("bge-m3", [embedding], cancellationToken));
+        });
+        var options = new DbContextOptionsBuilder<TenderScoutDbContext>()
+            .UseNpgsql(database.ConnectionString, npgsql => npgsql.UseVector())
+            .AddInterceptors(interceptor)
+            .Options;
+        await using var importContext = new TenderScoutDbContext(options);
+
+        var changed = original with { Title = "Zmieniony tytuł" };
+        Assert.Equal(NoticeUpsertResult.Updated, await new NoticeRepository(importContext, _time).UpsertAsync(changed, Ct));
+
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.Equal(changed.Title, stored.Title);
+        Assert.Null(stored.Embedding);
+        Assert.Null(stored.EmbeddingModel);
+    }
+
+    [Fact]
     public async Task NoticesTable_RejectsDuplicatePublicationNumber()
     {
         var number = UniqueNumber();
@@ -124,6 +180,25 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
 
     /// <summary>Tests share one database, so each uses its own publication numbers.</summary>
     private static string UniqueNumber() => $"{Random.Shared.Next(100_000, 999_999)}-{Guid.NewGuid():N}"[..32];
+
+    private static NoticeEmbedding CreateEmbedding(long noticeId, string title)
+    {
+        var vector = new float[NoticeEmbedding.Dimensions];
+        vector[0] = 1;
+        return new NoticeEmbedding(noticeId, title, vector);
+    }
+
+    private sealed class BeforeSaveInterceptor(Func<CancellationToken, Task> beforeSave) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await beforeSave(cancellationToken);
+            return result;
+        }
+    }
 
     private static Notice CreateNotice(string? publicationNumber = null) =>
         new(

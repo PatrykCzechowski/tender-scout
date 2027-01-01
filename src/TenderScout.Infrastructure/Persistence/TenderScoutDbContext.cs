@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using TenderScout.Domain.Documents;
+using TenderScout.Domain.Notices;
 
 namespace TenderScout.Infrastructure.Persistence;
 
@@ -39,6 +40,12 @@ public sealed class TenderScoutDbContext(DbContextOptions<TenderScoutDbContext> 
         notice.HasIndex(n => n.PublicationDate).HasDatabaseName("ix_notices_publication_date");
         notice.Property(n => n.SubmissionDeadline).HasColumnName("submission_deadline");
         notice.Property(n => n.Link).HasColumnName("link");
+        notice.Property(n => n.Embedding).HasColumnName("embedding").HasColumnType($"vector({NoticeEmbedding.Dimensions})");
+        notice.Property(n => n.EmbeddingModel).HasColumnName("embedding_model").HasMaxLength(128);
+        notice.HasIndex(n => n.Embedding)
+            .HasMethod("hnsw")
+            .HasOperators("vector_cosine_ops")
+            .HasDatabaseName("ix_notice_embedding_hnsw");
         notice.Property(n => n.CreatedAt).HasColumnName("created_at");
         notice.Property(n => n.UpdatedAt).HasColumnName("updated_at");
     }
