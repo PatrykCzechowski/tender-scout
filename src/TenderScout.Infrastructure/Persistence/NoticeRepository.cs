@@ -43,13 +43,22 @@ internal sealed class NoticeRepository(TenderScoutDbContext dbContext, TimeProvi
         }
 
         var entry = dbContext.Entry(existing);
-        if (entry.Property(n => n.Title).IsModified)
+        var titleChanged = entry.Property(n => n.Title).IsModified;
+        if (titleChanged)
         {
             existing.Embedding = null;
             existing.EmbeddingModel = null;
             // Write both NULLs even if the tracked row had no embedding at the time of the read.
             entry.Property(n => n.Embedding).IsModified = true;
             entry.Property(n => n.EmbeddingModel).IsModified = true;
+        }
+
+        if (titleChanged || entry.Property(n => n.ShortDescription).IsModified)
+        {
+            existing.DescriptionEmbedding = null;
+            existing.DescriptionEmbeddingModel = null;
+            entry.Property(n => n.DescriptionEmbedding).IsModified = true;
+            entry.Property(n => n.DescriptionEmbeddingModel).IsModified = true;
         }
 
         existing.UpdatedAt = timeProvider.GetUtcNow();

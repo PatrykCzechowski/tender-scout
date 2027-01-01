@@ -37,6 +37,8 @@ public sealed class TenderScoutDbContext(DbContextOptions<TenderScoutDbContext> 
             .HasFilter("procedure_id IS NOT NULL");
 
         notice.Property(n => n.Title).HasColumnName("title");
+        notice.Property(n => n.ShortDescription).HasColumnName("short_description").HasMaxLength(650);
+        notice.Property(n => n.PerformanceRegions).HasColumnName("performance_regions").HasDefaultValueSql("ARRAY[]::text[]");
         notice.Property(n => n.BuyerName).HasColumnName("buyer_name");
         notice.Property(n => n.MainCpvCode).HasColumnName("main_cpv_code").HasMaxLength(16);
         notice.Property(n => n.CpvCodes).HasColumnName("cpv_codes");
@@ -50,6 +52,12 @@ public sealed class TenderScoutDbContext(DbContextOptions<TenderScoutDbContext> 
             .HasMethod("hnsw")
             .HasOperators("vector_cosine_ops")
             .HasDatabaseName("ix_notice_embedding_hnsw");
+        notice.Property(n => n.DescriptionEmbedding).HasColumnName("description_embedding").HasColumnType($"vector({NoticeEmbedding.Dimensions})");
+        notice.Property(n => n.DescriptionEmbeddingModel).HasColumnName("description_embedding_model").HasMaxLength(128);
+        notice.HasIndex(n => n.DescriptionEmbedding)
+            .HasMethod("hnsw")
+            .HasOperators("vector_cosine_ops")
+            .HasDatabaseName("ix_notice_description_embedding_hnsw");
         notice.Property(n => n.CreatedAt).HasColumnName("created_at");
         notice.Property(n => n.UpdatedAt).HasColumnName("updated_at");
     }

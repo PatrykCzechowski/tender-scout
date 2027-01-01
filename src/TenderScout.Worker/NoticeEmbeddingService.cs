@@ -33,7 +33,9 @@ public sealed partial class NoticeEmbeddingService(
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<NoticeEmbedder>().RunAsync(stoppingToken);
+            var embedder = scope.ServiceProvider.GetRequiredService<NoticeEmbedder>();
+            await embedder.RunAsync(stoppingToken);
+            await embedder.RunAsync(stoppingToken, withDescription: true);
         }
         catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
         {

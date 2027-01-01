@@ -24,6 +24,24 @@ public sealed class NoticeEmbedderTests(PostgresFixture database)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Run_DescriptionVariantEmbedsTitleAndDescriptionTogether()
+    {
+        var connection = await SeedAsync("Dostawa autobusów", "Remont drogi");
+        await using (var context = database.CreateDbContext(connection))
+        {
+            await context.Notices.Where(row => row.Title == "Dostawa autobusów")
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.ShortDescription, "Autobusy elektryczne"), Ct);
+        }
+
+        Assert.Equal(new NoticeEmbeddingReport(1, 0, 1), await RunAsync(connection, withDescription: true));
+        Assert.Equal(["Dostawa autobusów\nAutobusy elektryczne"], Assert.Single(_generator.Calls));
+        var stored = await ReadNoticesAsync(connection);
+        Assert.Equal(Model, stored[0].DescriptionEmbeddingModel);
+        Assert.Null(stored[0].Embedding);
+        Assert.Null(stored[1].DescriptionEmbedding);
+    }
+
+    [Fact]
     public async Task Run_UsesConfiguredBatchesAndModel_SkipsBlankTitlesAndCurrentVectors()
     {
         var connection = await SeedAsync("Dostawa autobusów", null, " \t", "Remont drogi", "Zakup sprzętu");
@@ -191,12 +209,12 @@ public sealed class NoticeEmbedderTests(PostgresFixture database)
         return await dbContext.Notices.AsNoTracking().OrderBy(row => row.Id).ToListAsync(Ct);
     }
 
-    private async Task<NoticeEmbeddingReport> RunAsync(string connection, string model = Model, int batchSize = 2)
+    private async Task<NoticeEmbeddingReport> RunAsync(string connection, string model = Model, int batchSize = 2, bool withDescription = false)
     {
         await using var dbContext = database.CreateDbContext(connection);
         var options = Options.Create(new EmbeddingOptions { Model = model, BatchSize = batchSize });
         var embedder = new NoticeEmbedder(_generator, new NoticeEmbeddingRepository(dbContext),
             options, NullLogger<NoticeEmbedder>.Instance);
-        return await embedder.RunAsync(Ct);
+        return await embedder.RunAsync(Ct, withDescription);
     }
 }

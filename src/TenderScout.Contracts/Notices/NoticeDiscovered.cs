@@ -18,4 +18,7 @@ public sealed record NoticeDiscovered(
     DateOnly PublicationDate,
     DateOnly? SubmissionDeadline,
     Uri? Link,
-    Guid? ProcedureId = null);
+    Guid? ProcedureId = null,
+    NoticeDiscoveredSearchMetadata? SearchMetadata = null);
+
+public sealed record NoticeDiscoveredSearchMetadata(string? ShortDescription, IReadOnlyList<string> PerformanceRegions);

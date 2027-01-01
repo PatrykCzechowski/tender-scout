@@ -16,7 +16,7 @@ public sealed partial class NoticeEmbedder(
     ILogger<NoticeEmbedder> logger)
 {
     /// <summary>Processes notices in ID order. Titles changed during generation are available on a later run.</summary>
-    public async Task<NoticeEmbeddingReport> RunAsync(CancellationToken cancellationToken = default)
+    public async Task<NoticeEmbeddingReport> RunAsync(CancellationToken cancellationToken = default, bool withDescription = false)
     {
         var settings = options.Value;
         var embedded = 0;
@@ -27,7 +27,7 @@ public sealed partial class NoticeEmbedder(
         while (true)
         {
             var batch = await repository
-                .GetPendingAfterAsync(settings.Model, settings.BatchSize, afterNoticeId, cancellationToken)
+                .GetPendingAfterAsync(settings.Model, settings.BatchSize, afterNoticeId, cancellationToken, withDescription)
                 .ConfigureAwait(false);
             if (batch.Count == 0)
             {
@@ -35,14 +35,14 @@ public sealed partial class NoticeEmbedder(
             }
 
             var vectors = await GenerateAsync(batch, batches + 1, cancellationToken).ConfigureAwait(false);
-            var saved = await repository.SaveAsync(settings.Model, vectors, cancellationToken).ConfigureAwait(false);
+            var saved = await repository.SaveAsync(settings.Model, vectors, cancellationToken, withDescription).ConfigureAwait(false);
             embedded += saved;
             skipped += batch.Count - saved;
             batches++;
             afterNoticeId = batch[^1].NoticeId;
         }
 
-        LogFinished(logger, embedded, skipped, batches, settings.Model);
+        LogFinished(logger, embedded, skipped, batches, settings.Model, withDescription);
         return new NoticeEmbeddingReport(embedded, skipped, batches);
     }
 
@@ -56,7 +56,7 @@ public sealed partial class NoticeEmbedder(
         try
         {
             generated = await generator
-                .GenerateAsync(batch.Select(notice => notice.Text), cancellationToken: cancellationToken)
+                .GenerateAsync(batch.Select(notice => notice.Input), cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -80,12 +80,12 @@ public sealed partial class NoticeEmbedder(
                     $"{batchDescription}: expected {NoticeEmbedding.Dimensions} dimensions, got {vector.Length} for notice {notice.NoticeId}.");
             }
 
-            vectors.Add(new NoticeEmbedding(notice.NoticeId, notice.Text, vector));
+            vectors.Add(new NoticeEmbedding(notice.NoticeId, notice.Text, vector, notice.Description));
         }
 
         return vectors;
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Notice embedding finished: {Embedded} stored, {Skipped} skipped in {Batches} batches with model {Model}")]
-    private static partial void LogFinished(ILogger logger, int embedded, int skipped, int batches, string model);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Notice embedding finished: {Embedded} stored, {Skipped} skipped in {Batches} batches with model {Model}, including description: {WithDescription}")]
+    private static partial void LogFinished(ILogger logger, int embedded, int skipped, int batches, string model, bool withDescription);
 }

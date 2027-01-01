@@ -10,7 +10,7 @@ an MCP client can search the stored notices and tender documents. The decisions 
 | --- | --- | --- |
 | `search_notices` | `query` (words in the title or buyer name, 1-200 characters), `cpvPrefix` (2-8 digits), `deadlineFrom`, `deadlineTo` (dates as `yyyy-MM-dd`), `limit` (1-25, default 10); all optional | Notices, newest first |
 | `get_notice` | `publicationNumber` (for example `123456-2026`), required | One notice with all its CPV codes, or `found: false` |
-| `find_similar_notices` | `publicationNumber` (required), `limit` (1-20, default 5) | Notices ranked by title similarity, or the reason the source notice could not be used |
+| `find_similar_notices` | `publicationNumber` (required), `variant` (`title` or `title-description`), `publishedFrom`, `publishedTo`, `deadlineFrom`, `deadlineTo`, `region`, `limit` (1-20, default 5) | Notices ranked by semantic similarity within the requested filters |
 | `search_tender_documents` | `query` (1-1000 characters, required), `publicationNumber`, `limit` (1-10, default 5) | The best passages from hybrid search, with document, tender and page |
 
 Write the text of a query in Polish, the language of the notices and documents. Invalid input gives an error result
@@ -62,6 +62,15 @@ call and the model gives no usable answer, the agent shows the stored matches di
 Similar-notice search uses the [TED procedure identifier](https://docs.ted.europa.eu/eforms/latest/schema/notice-information.html#_procedure_identifier)
 to exclude publications of the source procedure and return the closest publication of each other identified procedure.
 Publications without a procedure identifier are considered individually.
+
+The inbox and `GET /notices/{publicationNumber}/similar` offer the same two embedding variants. The default compares
+titles. The other variant includes up to 650 characters of the Polish procedure description from TED. Both filters
+on dates use inclusive bounds in `yyyy-MM-dd` format. A date filter on submissions excludes notices without a deadline.
+For explicit requests for still-open tenders, the agent applies the current Warsaw date as the earliest deadline
+and keeps a later bound if the model supplies one.
+The region filter accepts a Polish voivodeship name or a NUTS code for the place of performance, such as `PL22` for Śląskie.
+The deadline and the place of performance are evaluated at notice level. A multi-lot notice can contain locations
+and deadlines for different lots.
 
 The agent needs a chat model that can call tools, which the model of `/ask` cannot. It is named by its own setting
 and uses the Ollama server and time limit of `Chat`:

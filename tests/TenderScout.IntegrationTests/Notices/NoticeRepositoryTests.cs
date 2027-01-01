@@ -107,6 +107,28 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Upsert_DescriptionChanged_InvalidatesOnlyTheDescriptionVectorAndRejectsAnInFlightOldVector()
+    {
+        var original = CreateNotice() with { SearchMetadata = new NoticeSearchMetadata("Pierwotny opis", ["PL22"]) };
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+        await using var context = database.CreateDbContext();
+        var repository = new NoticeEmbeddingRepository(context);
+        var title = CreateEmbedding(row.Id, original.Title!);
+        var oldDescription = title with { SourceDescription = row.ShortDescription };
+        Assert.Equal(1, await repository.SaveAsync("bge-m3", [title], Ct));
+        Assert.Equal(1, await repository.SaveAsync("bge-m3", [oldDescription], Ct, withDescription: true));
+
+        await UpsertAsync(original with { SearchMetadata = new NoticeSearchMetadata("Nowy opis", ["PL22"]) });
+
+        Assert.Equal(0, await repository.SaveAsync("bge-m3", [oldDescription], Ct, withDescription: true));
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.NotNull(stored.Embedding);
+        Assert.Null(stored.DescriptionEmbedding);
+        Assert.Null(stored.DescriptionEmbeddingModel);
+    }
+
+    [Fact]
     public async Task SaveEmbeddings_TitleChangedAfterRead_SkipsStaleVectorAndSavesCurrentVector()
     {
         var original = CreateNotice();
@@ -182,6 +204,26 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
 
         Assert.False(dbContext.Database.HasPendingModelChanges(), "The model has changes without a migration; run `dotnet ef migrations add`.");
         Assert.Empty(await dbContext.Database.GetPendingMigrationsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task DescriptionRankingMigration_PreservesAnExistingNotice()
+    {
+        var connection = await database.CreateIsolatedDatabaseAsync("20270101171600_AddNoticeProcedureId");
+        await using var context = database.CreateDbContext(connection);
+        var day = DateOnly.FromDateTime(Now.UtcDateTime);
+        var number = UniqueNumber();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO notices (publication_number, title, cpv_codes, publication_date, created_at, updated_at)
+            VALUES ({number}, {"Wcześniejszy tytuł"}, ARRAY[]::text[], {day}, {Now}, {Now})
+            """, Ct);
+
+        await context.Database.MigrateAsync(Ct);
+
+        var row = await context.Notices.AsNoTracking().SingleAsync(n => n.PublicationNumber == number, Ct);
+        Assert.Equal("Wcześniejszy tytuł", row.Title);
+        Assert.Empty(row.PerformanceRegions);
+        Assert.Null(row.DescriptionEmbedding);
     }
 
     /// <summary>Each upsert runs in its own context, like separate worker runs would.</summary>

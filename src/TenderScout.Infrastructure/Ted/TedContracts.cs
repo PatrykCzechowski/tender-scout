@@ -31,13 +31,17 @@ internal sealed record TedNoticeDto(
     [property: JsonPropertyName(TedFields.PublicationDate)] string? PublicationDate,
     [property: JsonPropertyName(TedFields.TenderDeadlines)] List<string>? TenderDeadlines,
     [property: JsonPropertyName(TedFields.Links)] Dictionary<string, Dictionary<string, string>>? Links,
-    [property: JsonPropertyName(TedFields.ProcedureId)] string? ProcedureId = null);
+    [property: JsonPropertyName(TedFields.ProcedureId)] string? ProcedureId = null,
+    [property: JsonPropertyName(TedFields.Description)] Dictionary<string, string>? Description = null,
+    [property: JsonPropertyName(TedFields.PlaceOfPerformance)] List<string>? PlaceOfPerformance = null);
 
 /// <summary>TED field names requested in every search.</summary>
 internal static class TedFields
 {
     internal const string PublicationNumber = "publication-number";
     internal const string ProcedureId = "procedure-identifier";
+    internal const string Description = "description-proc";
+    internal const string PlaceOfPerformance = "place-of-performance";
     internal const string Title = "notice-title";
     internal const string BuyerName = "buyer-name";
     internal const string CpvCodes = "classification-cpv";
@@ -47,7 +51,8 @@ internal static class TedFields
     internal const string Links = "links";
 
     internal static readonly IReadOnlyList<string> All =
-        [PublicationNumber, ProcedureId, Title, BuyerName, CpvCodes, MainCpvCode, PublicationDate, TenderDeadlines, Links];
+        [PublicationNumber, ProcedureId, Title, Description, PlaceOfPerformance, BuyerName, CpvCodes,
+            MainCpvCode, PublicationDate, TenderDeadlines, Links];
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

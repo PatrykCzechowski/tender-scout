@@ -16,7 +16,10 @@ internal static class NoticeMessages
             notice.PublicationDate,
             notice.SubmissionDeadline,
             notice.Link,
-            notice.ProcedureId);
+            notice.ProcedureId,
+            notice.SearchMetadata is { } metadata
+                ? new NoticeDiscoveredSearchMetadata(metadata.ShortDescription, metadata.PerformanceRegions)
+                : null);
 
     internal static Notice ToNotice(this NoticeDiscovered message) =>
         new(
@@ -30,5 +33,8 @@ internal static class NoticeMessages
             message.Link)
         {
             ProcedureId = message.ProcedureId,
+            SearchMetadata = message.SearchMetadata is { } metadata
+                ? new NoticeSearchMetadata(metadata.ShortDescription, metadata.PerformanceRegions ?? [])
+                : null,
         };
 }

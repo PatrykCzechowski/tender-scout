@@ -49,7 +49,7 @@
   },
   {
     "name": "find_similar_notices",
-    "description": "Finds notices with titles similar to a known notice, best match first. Use it when the question asks for tenders similar to a specific notice. Results compare titles using stored embeddings. When the source notice is missing or its embedding is unavailable, the result says why.",
+    "description": "Finds notices similar to a known notice, best match first. Include any requested publication dates, submission deadlines or region in this call. The filters are applied before semantic ranking.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -61,6 +61,36 @@
           "description": "Maximum number of similar notices to return, 1 to 20.",
           "type": "integer",
           "default": 5
+        },
+        "variant": {
+          "description": "Embedding variant: title or title-description.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "publishedFrom": {
+          "description": "Earliest publication date, inclusive, in yyyy-MM-dd format.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "publishedTo": {
+          "description": "Latest publication date, inclusive, in yyyy-MM-dd format.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "deadlineFrom": {
+          "description": "Earliest submission deadline, inclusive, in yyyy-MM-dd format. For open tenders use today's date.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "deadlineTo": {
+          "description": "Latest submission deadline, inclusive, in yyyy-MM-dd format.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "region": {
+          "description": "Place of performance as a Polish voivodeship name or NUTS code, e.g. śląskie or PL22.",
+          "type": ["string", "null"],
+          "default": null
         }
       },
       "required": ["publicationNumber"]

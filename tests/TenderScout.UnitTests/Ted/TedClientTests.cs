@@ -55,6 +55,8 @@ public sealed class TedClientTests
         var fields = body.GetProperty("fields").EnumerateArray().Select(field => field.GetString()).ToArray();
         Assert.Contains("publication-number", fields);
         Assert.Contains("procedure-identifier", fields);
+        Assert.Contains("description-proc", fields);
+        Assert.Contains("place-of-performance", fields);
     }
 
     [Fact]
@@ -69,6 +71,9 @@ public sealed class TedClientTests
         Assert.Equal(procedureId, notices[0].ProcedureId);
         Assert.Equal(procedureId, notices[1].ProcedureId);
         Assert.Null(notices[2].ProcedureId);
+        var metadata = Assert.IsType<TenderScout.Domain.Notices.NoticeSearchMetadata>(notices[0].SearchMetadata);
+        Assert.Equal("Usługi chmurowe", metadata.ShortDescription);
+        Assert.Equal(["PL2", "PL22", "PL229", "PL22A"], metadata.PerformanceRegions);
     }
 
     [Fact]

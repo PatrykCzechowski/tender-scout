@@ -84,9 +84,9 @@ app.MapGet("/notices", NoticesEndpoint.HandleAsync)
 
 app.MapGet("/notices/{publicationNumber}/similar", SimilarNoticesEndpoint.HandleAsync)
     .RequireAuthorization(Scopes.NoticesRead)
-    .WithSummary("Finds notices whose titles are most similar to this notice's title.")
-    .WithDescription("Uses stored embeddings from the configured model. Excludes publications of the source procedure " +
-        "and keeps one publication per known TED procedure. limit defaults to 5 and accepts values from 1 to 20.")
+    .WithSummary("Finds similar notices within the optional dates and place of performance.")
+    .WithDescription("Uses stored title or title-description embeddings from the configured model. Excludes publications " +
+        "of the source procedure and keeps one publication per known TED procedure. limit defaults to 5 and accepts values from 1 to 20.")
     .Produces<IReadOnlyList<SimilarNotice>>()
     .ProducesValidationProblem()
     .ProducesProblem(StatusCodes.Status404NotFound)

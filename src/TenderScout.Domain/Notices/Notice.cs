@@ -26,4 +26,7 @@ public sealed record Notice(
     /// <summary>TED eForms BT-04 identifying the procedure shared by its publications.</summary>
     [JsonIgnore]
     public Guid? ProcedureId { get; init; }
+
+    [JsonIgnore]
+    public NoticeSearchMetadata? SearchMetadata { get; init; }
 }

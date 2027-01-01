@@ -76,6 +76,16 @@ public sealed partial class TenderTools(
 
     private const string DateFormat = "yyyy-MM-dd";
 
+    private static readonly Dictionary<string, string[]> PolishRegions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["dolnośląskie"] = ["PL51"], ["kujawsko-pomorskie"] = ["PL61"], ["lubelskie"] = ["PL81"],
+        ["lubuskie"] = ["PL43"], ["łódzkie"] = ["PL71"], ["małopolskie"] = ["PL21"],
+        ["mazowieckie"] = ["PL91", "PL92"], ["opolskie"] = ["PL52"], ["podkarpackie"] = ["PL82"],
+        ["podlaskie"] = ["PL84"], ["pomorskie"] = ["PL63"], ["śląskie"] = ["PL22"],
+        ["świętokrzyskie"] = ["PL72"], ["warmińsko-mazurskie"] = ["PL62"], ["wielkopolskie"] = ["PL41"],
+        ["zachodniopomorskie"] = ["PL42"],
+    };
+
     /// <summary>
     /// The MCP defaults, except that a missing value is written as <c>null</c> instead of being left out, so every
     /// field of a result is always present.
@@ -162,28 +172,87 @@ public sealed partial class TenderTools(
     [McpServerTool(Name = FindSimilarNoticesName, UseStructuredContent = true, ReadOnly = true)]
     [Authorize(Policy = Scopes.NoticesRead)]
     [Description(
-        "Finds notices with titles similar to a known notice, best match first. Use it when the question asks " +
-        "for tenders similar to a specific notice. Results compare titles using stored embeddings. " +
-        "When the source notice is missing or its embedding is unavailable, the result says why.")]
+        "Finds notices similar to a known notice, best match first. Include any requested publication dates, " +
+        "submission deadlines or region in this call. The filters are applied before semantic ranking.")]
     public async Task<SimilarNoticeToolResult> FindSimilarNoticesAsync(
         [Description("TED publication number of the source notice, for example 123456-2026.")]
         string publicationNumber,
         [Description("Maximum number of similar notices to return, 1 to 20.")]
         int limit = NoticeEmbeddingRepository.DefaultSimilarLimit,
+        [Description("Embedding variant: title or title-description.")]
+        string? variant = null,
+        [Description("Earliest publication date, inclusive, in yyyy-MM-dd format.")]
+        string? publishedFrom = null,
+        [Description("Latest publication date, inclusive, in yyyy-MM-dd format.")]
+        string? publishedTo = null,
+        [Description("Earliest submission deadline, inclusive, in yyyy-MM-dd format. For open tenders use today's date.")]
+        string? deadlineFrom = null,
+        [Description("Latest submission deadline, inclusive, in yyyy-MM-dd format.")]
+        string? deadlineTo = null,
+        [Description("Place of performance as a Polish voivodeship name or NUTS code, e.g. śląskie or PL22.")]
+        string? region = null,
         CancellationToken cancellationToken = default)
     {
         var number = PublicationNumber(publicationNumber, nameof(publicationNumber))
             ?? throw new McpException($"{nameof(publicationNumber)} is required.");
         CheckLimit(limit, NoticeEmbeddingRepository.MaxSimilarResults);
 
-        var result = await noticeEmbeddings.FindSimilarAsync(number, embeddingOptions.Value.Model, limit, cancellationToken)
+        var filters = SimilarityFilters(variant, publishedFrom, publishedTo, deadlineFrom, deadlineTo, region);
+        var result = await noticeEmbeddings.FindSimilarAsync(number, embeddingOptions.Value.Model, limit, cancellationToken, filters)
             .ConfigureAwait(false);
         return result switch
         {
             null => new(number, false, false, [], $"No notice with the publication number {number} is stored."),
-            { Ready: false } => new(number, true, false, [], "The source notice has no usable title embedding for the configured model."),
+            { Ready: false } => new(number, true, false, [], "The source notice has no usable embedding for the selected variant and model."),
             _ => new(number, true, true, result.Notices, null),
         };
+    }
+
+    public static SimilarNoticeFilters SimilarityFilters(
+        string? variant, string? publishedFrom, string? publishedTo, string? deadlineFrom, string? deadlineTo, string? region)
+    {
+        var withDescription = variant?.Trim() switch
+        {
+            null or "title" => false,
+            "title-description" => true,
+            _ => throw new McpException("variant must be title or title-description."),
+        };
+        var publicationStart = Date(publishedFrom, nameof(publishedFrom));
+        var publicationEnd = Date(publishedTo, nameof(publishedTo));
+        var deadlineStart = Date(deadlineFrom, nameof(deadlineFrom));
+        var deadlineEnd = Date(deadlineTo, nameof(deadlineTo));
+        if (publicationEnd < publicationStart)
+        {
+            throw new McpException("publishedTo must not be before publishedFrom.");
+        }
+
+        CheckDeadlineRange(deadlineStart, deadlineEnd);
+        return new SimilarNoticeFilters(withDescription, publicationStart, publicationEnd, deadlineStart, deadlineEnd, ParseRegion(region));
+    }
+
+    private static string[]? ParseRegion(string? value)
+    {
+        var region = Trimmed(value, "region");
+        if (region is null)
+        {
+            return null;
+        }
+
+        const string prefix = "województwo ";
+        if (region.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            region = region[prefix.Length..].Trim();
+        }
+
+        if (PolishRegions.TryGetValue(region, out var regions))
+        {
+            return regions;
+        }
+
+        var code = region.ToUpperInvariant();
+        return NutsRegionPattern().IsMatch(code)
+            ? [code]
+            : throw new McpException("region must be a Polish voivodeship name or a NUTS code such as PL22.");
     }
 
     [McpServerTool(Name = "search_tender_documents", UseStructuredContent = true, ReadOnly = true)]
@@ -302,4 +371,7 @@ public sealed partial class TenderTools(
 
     [GeneratedRegex("^[0-9]{1,6}-[0-9]{4}$")]
     private static partial Regex PublicationNumberPattern();
+
+    [GeneratedRegex("^PL[0-9A-Z]{1,3}$")]
+    private static partial Regex NutsRegionPattern();
 }

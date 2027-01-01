@@ -272,6 +272,8 @@ h2.d-title:focus{outline:none}
 .acc-h[aria-expanded="true"] .ic{transform:rotate(180deg)}
 .acc-b{padding:2px 0 16px}
 .similar-notices .acc-h{justify-content:space-between}
+.similar-mode{display:flex;align-items:center;gap:8px;margin-bottom:8px;color:var(--ink-3);font-size:13px}
+.similar-mode select{padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--ink)}
 .similar-status,.similar-meta{color:var(--ink-3);font-size:13px}
 .similar-results{list-style:none;margin:4px 0 0;padding:0}
 .similar-results li{padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}

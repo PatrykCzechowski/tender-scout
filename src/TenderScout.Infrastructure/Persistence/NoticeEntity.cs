@@ -16,6 +16,10 @@ public sealed class NoticeEntity
 
     public string? Title { get; set; }
 
+    public string? ShortDescription { get; set; }
+
+    public List<string> PerformanceRegions { get; set; } = [];
+
     public string? BuyerName { get; set; }
 
     public string? MainCpvCode { get; set; }
@@ -31,6 +35,10 @@ public sealed class NoticeEntity
     public Vector? Embedding { get; set; }
 
     public string? EmbeddingModel { get; set; }
+
+    public Vector? DescriptionEmbedding { get; set; }
+
+    public string? DescriptionEmbeddingModel { get; set; }
 
     public DateTimeOffset CreatedAt { get; init; }
 
@@ -58,6 +66,12 @@ public sealed class NoticeEntity
         }
 
         Title = notice.Title;
+        if (notice.SearchMetadata is { } metadata)
+        {
+            ShortDescription = metadata.ShortDescription;
+            PerformanceRegions = [.. metadata.PerformanceRegions];
+        }
+
         BuyerName = notice.BuyerName;
         MainCpvCode = notice.MainCpvCode;
         CpvCodes = [.. notice.CpvCodes];
@@ -78,5 +92,8 @@ public sealed class NoticeEntity
             Link is null ? null : new Uri(Link))
         {
             ProcedureId = ProcedureId,
+            SearchMetadata = ShortDescription is null && PerformanceRegions.Count == 0
+                ? null
+                : new NoticeSearchMetadata(ShortDescription, PerformanceRegions),
         };
 }

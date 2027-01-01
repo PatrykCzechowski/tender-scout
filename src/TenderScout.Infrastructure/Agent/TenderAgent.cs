@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -68,7 +69,7 @@ public sealed partial class TenderAgent(
         Jesteś asystentem, który odpowiada na pytania o zamówienia publiczne.
         Odpowiadaj po polsku i wyłącznie na podstawie podanych źródeł: ogłoszeń i fragmentów dokumentów.
         Każde źródło dotyczy tylko ogłoszenia o numerze podanym przy tym źródle.
-        Podobieństwo tytułów pozwala polecić ogłoszenia o podobnym temacie. Warunki przetargu podawaj tylko wtedy, gdy są w źródłach.
+        Podobieństwo ogłoszeń pozwala polecić zamówienia o podobnym temacie. Warunki przetargu podawaj tylko wtedy, gdy są w źródłach.
         Gdy użytkownik prosi o listę podobnych ogłoszeń, w polu "answer" wypisz ich numery TED i tytuły od najwyższego podobieństwa.
         Podaj tyle pozycji, o ile prosi użytkownik, lub wszystkie dostępne, gdy jest ich mniej. W "citations" uwzględnij każde wymienione ogłoszenie.
         W polu "citations" podaj numery źródeł z nawiasów kwadratowych, na których opierasz odpowiedź, a nie numery stron ani ogłoszeń.
@@ -125,8 +126,10 @@ public sealed partial class TenderAgent(
             CultureInfo.InvariantCulture, GatheringPrompt, today, DaysOfWeek[(int)today.DayOfWeek], monday, monday.AddDays(6), monday.AddDays(7), monday.AddDays(13));
         if (canFindSimilarNotices)
         {
-            instructions += "\nGdy użytkownik prosi o ogłoszenia podobne do konkretnego przetargu, użyj find_similar_notices z jego numerem. "
-                + "Jeśli znasz tylko jego tytuł, najpierw ustal numer przez search_notices.";
+            instructions += "\nGdy użytkownik prosi o ogłoszenia podobne do konkretnego przetargu, użyj find_similar_notices z jego numerem i variant=title-description. "
+                + "Jeśli znasz tylko jego tytuł, najpierw ustal numer przez search_notices. Region i daty przekaż bezpośrednio do find_similar_notices. "
+                + "Dla otwartych ofert ustaw deadlineFrom na dzisiejszą datę. Dla województwa śląskiego ustaw region na PL22. "
+                + "Jeśli wybrany wariant jest niedostępny, możesz ponowić wywołanie z variant=title i tymi samymi filtrami.";
         }
 
         List<ChatMessage> messages = [new(ChatRole.System, instructions), new(ChatRole.User, question)];
@@ -141,7 +144,8 @@ public sealed partial class TenderAgent(
 
         // The framework's client runs the loop: it sends each tool result back until the model asks for no tool.
         // Neither wrapper is disposed, because that would dispose the shared chat client.
-        var gatherer = new FunctionInvokingChatClient(new RoundTrips(chatClient, run, logger))
+        DateOnly? openDeadlineFrom = canFindSimilarNotices && OpenDeadlineRequest().IsMatch(question) ? today : null;
+        var gatherer = new FunctionInvokingChatClient(new RoundTrips(chatClient, run, logger, openDeadlineFrom))
         {
             FunctionInvoker = (context, token) => InvokeAsync(context, run, token),
         };
@@ -237,7 +241,7 @@ public sealed partial class TenderAgent(
             {
                 var matches = string.Join('\n', notices.Select(notice => $"- {notice.PublicationNumber} — {notice.Title}"));
                 return new AgentResponse(
-                    false, $"Ogłoszenia o najbardziej podobnych tytułach:\n{matches}", [], notices, run.LimitReached, run.ToolCalls);
+                    false, $"Najbardziej podobne ogłoszenia\n{matches}", [], notices, run.LimitReached, run.ToolCalls);
             }
 
             return refusal;
@@ -257,16 +261,20 @@ public sealed partial class TenderAgent(
         string question,
         List<NoticeSummary> notices,
         List<Passage> passages,
-        Dictionary<(string Match, string ComparedTo), double> titleSimilarities)
+        Dictionary<(string Match, string ComparedTo), (double Score, IReadOnlyList<string>? Regions)> titleSimilarities)
     {
         var prompt = new StringBuilder().Append("Pytanie: ").AppendLine(question).AppendLine().AppendLine("Źródła:");
         var number = 0;
         foreach (var n in notices)
         {
             prompt.AppendLine(CultureInfo.InvariantCulture, $"[{++number}] ogłoszenie {n.PublicationNumber}: tytuł: {n.Title ?? "brak"}; zamawiający: {n.BuyerName ?? "brak"}; główny kod CPV: {n.MainCpvCode ?? "brak"}; opublikowano: {n.PublicationDate:yyyy-MM-dd}; termin składania ofert: {n.SubmissionDeadline?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "brak"}");
-            foreach (var (pair, similarity) in titleSimilarities.Where(entry => entry.Key.Match == n.PublicationNumber))
+            foreach (var (pair, match) in titleSimilarities.Where(entry => entry.Key.Match == n.PublicationNumber))
             {
-                prompt.AppendLine(CultureInfo.InvariantCulture, $"Podobieństwo tytułu do ogłoszenia {pair.ComparedTo}: {similarity:F4}");
+                prompt.AppendLine(CultureInfo.InvariantCulture, $"Podobieństwo do ogłoszenia {pair.ComparedTo}: {match.Score:F4}");
+                if (match.Regions is { Count: > 0 } regions)
+                {
+                    prompt.Append("Miejsce realizacji (NUTS): ").AppendJoin(", ", regions).AppendLine();
+                }
             }
 
             prompt.AppendLine();
@@ -295,7 +303,7 @@ public sealed partial class TenderAgent(
 
         public List<Passage> Passages { get; } = [];
 
-        public Dictionary<(string Match, string ComparedTo), double> TitleSimilarities { get; } = [];
+        public Dictionary<(string Match, string ComparedTo), (double Score, IReadOnlyList<string>? Regions)> TitleSimilarities { get; } = [];
 
         public List<AgentToolCall> ToolCalls { get; } = [];
 
@@ -328,7 +336,7 @@ public sealed partial class TenderAgent(
                 KeepNotice(new NoticeSummary(
                     match.PublicationNumber, match.Title, match.BuyerName, match.MainCpvCode,
                     match.PublicationDate, match.SubmissionDeadline, match.Link is null ? null : new Uri(match.Link)));
-                TitleSimilarities.TryAdd((match.PublicationNumber, sources.ComparedTo!), match.Similarity);
+                TitleSimilarities.TryAdd((match.PublicationNumber, sources.ComparedTo!), (match.Similarity, match.PerformanceRegions));
             }
 
             Passages.AddRange((sources.Passages ?? []).Except(Passages));
@@ -372,11 +380,15 @@ public sealed partial class TenderAgent(
             string? ComparedTo);
     }
 
+    [GeneratedRegex(@"\b(?:(?:nadal|wciąż|jeszcze)\s+można\s+(?:złożyć|składać)\s+ofert\w*|(?:tylko|wyłącznie)\s+otwarte\s+(?:przetargi|ogłoszenia|postępowania))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OpenDeadlineRequest();
+
     /// <summary>
     /// Sits between the function-invoking client and the model: counts the requests and the tool calls the model
     /// asks for, and ends the gathering at either limit.
     /// </summary>
-    private sealed class RoundTrips(IChatClient inner, Run run, ILogger logger) : DelegatingChatClient(inner)
+    private sealed class RoundTrips(IChatClient inner, Run run, ILogger logger, DateOnly? openDeadlineFrom) : DelegatingChatClient(inner)
     {
         public override async Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
@@ -409,7 +421,41 @@ public sealed partial class TenderAgent(
             }
 
             run.Pending = new(calls.Except(excess));
+            if (openDeadlineFrom is { } today)
+            {
+                foreach (var call in run.Pending.Where(call => call.Name == TenderTools.FindSimilarNoticesName && call.Exception is null))
+                {
+                    ApplyOpenDeadline(call, today);
+                }
+            }
+
             return response;
+        }
+
+        private static void ApplyOpenDeadline(FunctionCallContent call, DateOnly today)
+        {
+            const string filter = "deadlineFrom";
+            if (call.Arguments is not { } arguments)
+            {
+                return;
+            }
+
+            arguments.TryGetValue(filter, out var value);
+            var date = value switch
+            {
+                string text => text,
+                JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+                _ => null,
+            };
+            if (value is null or JsonElement { ValueKind: JsonValueKind.Null }
+                || (DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from)
+                    && from < today))
+            {
+                call.Arguments = new Dictionary<string, object?>(arguments)
+                {
+                    [filter] = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                };
+            }
         }
     }
 }

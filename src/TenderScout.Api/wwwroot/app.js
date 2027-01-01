@@ -795,7 +795,11 @@ function createSimilarPanel(publicationNumber) {
   const status = el('p', { class: 'similar-status', role: 'status' });
   const results = el('ol', { class: 'similar-results', hidden: '' });
   const retry = el('button', { type: 'button', class: 'btn ghost', hidden: '' }, 'Spróbuj ponownie');
-  const content = el('div', { class: 'acc-b', id: 'similarNotices', hidden: '' }, status, results, retry);
+  const variant = el('select', null,
+    el('option', { value: 'title' }, 'Tytuły'),
+    el('option', { value: 'title-description' }, 'Tytuły i opisy'));
+  const mode = el('label', { class: 'similar-mode' }, 'Porównuj', variant);
+  const content = el('div', { class: 'acc-b', id: 'similarNotices', hidden: '' }, mode, status, results, retry);
   const button = el('button', { type: 'button', class: 'acc-h', 'aria-controls': content.id, 'aria-expanded': 'false' },
     'Podobne ogłoszenia', icon('chev', 16));
   let controller = null;
@@ -808,6 +812,12 @@ function createSimilarPanel(publicationNumber) {
     else if (!loaded) load();
   });
   retry.addEventListener('click', load);
+  variant.addEventListener('change', () => {
+    controller?.abort();
+    loaded = false;
+    results.hidden = true;
+    load();
+  });
 
   async function load() {
     const request = new AbortController();
@@ -817,11 +827,14 @@ function createSimilarPanel(publicationNumber) {
     status.textContent = 'Wczytuję podobne ogłoszenia…';
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(NOTICES_TIMEOUT_MS)]);
     try {
-      const path = 'notices/' + encodeURIComponent(publicationNumber) + '/similar';
+      const path = 'notices/' + encodeURIComponent(publicationNumber) + '/similar'
+        + (variant.value === 'title' ? '' : '?variant=title-description');
       const response = await callApi(path, { headers: { Accept: 'application/json' }, signal });
       if (request.signal.aborted) return;
       if (response.status === 409) {
-        status.textContent = 'Tytuł tego ogłoszenia nie jest jeszcze gotowy do porównania.';
+        status.textContent = variant.value === 'title'
+          ? 'Tytuł tego ogłoszenia nie jest jeszcze gotowy do porównania.'
+          : 'Porównanie po tytule i opisie jest niedostępne dla tego ogłoszenia.';
         retry.hidden = false;
         return;
       }
