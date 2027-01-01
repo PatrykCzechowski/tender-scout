@@ -33,7 +33,8 @@ public sealed class NoticeEmbeddingRepository(TenderScoutDbContext dbContext)
             .ConfigureAwait(false);
 
     /// <summary>
-    /// Finds similar notices for an existing publication number. A missing source returns <see langword="null"/>.
+    /// Finds the best publication of each similar procedure, excluding the source procedure. Publications
+    /// without a procedure identifier are separate results. A missing source returns <see langword="null"/>.
     /// The source and matches are read by one statement, so they use the same snapshot of the stored titles.
     /// </summary>
     public async Task<SimilarNoticeSearchResult?> FindSimilarAsync(
@@ -52,6 +53,7 @@ public sealed class NoticeEmbeddingRepository(TenderScoutDbContext dbContext)
             .Select(n => new
             {
                 n.Id,
+                n.ProcedureId,
                 n.Embedding,
                 // A zero vector has undefined cosine distance, even when compared with itself.
                 Ready = n.Embedding != null && n.EmbeddingModel == model && n.Embedding.CosineDistance(n.Embedding) <= 2,
@@ -60,10 +62,12 @@ public sealed class NoticeEmbeddingRepository(TenderScoutDbContext dbContext)
         return await source.Select(n => new SimilarNoticeSearchResult(
                 n.Ready,
                 dbContext.Notices.Where(candidate => n.Ready && candidate.Id != n.Id
+                        && (n.ProcedureId == null || candidate.ProcedureId != n.ProcedureId)
                         && candidate.Embedding != null && candidate.EmbeddingModel == model)
                     .Select(candidate => new
                     {
                         candidate.Id,
+                        candidate.ProcedureId,
                         candidate.PublicationNumber,
                         candidate.Title,
                         candidate.BuyerName,
@@ -75,6 +79,13 @@ public sealed class NoticeEmbeddingRepository(TenderScoutDbContext dbContext)
                     })
                     // A zero vector has undefined cosine distance; PostgreSQL orders its NaN above 2.
                     .Where(match => match.Distance <= 2)
+                    // Keep the closest publication of a known procedure before applying the overall limit.
+                    .Where(match => match.ProcedureId == null || !dbContext.Notices
+                        .Where(other => other.ProcedureId == match.ProcedureId && other.Id != match.Id
+                            && other.Embedding != null && other.EmbeddingModel == model)
+                        .Select(other => new { other.Id, Distance = other.Embedding!.CosineDistance(n.Embedding!) })
+                        .Any(other => other.Distance < match.Distance
+                            || (other.Distance == match.Distance && other.Id < match.Id)))
                     .OrderBy(match => match.Distance)
                     .ThenBy(match => match.Id)
                     .Take(limit)

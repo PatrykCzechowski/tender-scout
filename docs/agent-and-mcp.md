@@ -59,6 +59,10 @@ For a question such as "Znajdź ogłoszenia podobne do 123456-2026", the agent c
 when the token also has `notices:read`. It can cite the matching notices in its answer. If this is the only tool
 call and the model gives no usable answer, the agent shows the stored matches directly.
 
+Similar-notice search uses the [TED procedure identifier](https://docs.ted.europa.eu/eforms/latest/schema/notice-information.html#_procedure_identifier)
+to exclude publications of the source procedure and return the closest publication of each other identified procedure.
+Publications without a procedure identifier are considered individually.
+
 The agent needs a chat model that can call tools, which the model of `/ask` cannot. It is named by its own setting
 and uses the Ollama server and time limit of `Chat`:
 

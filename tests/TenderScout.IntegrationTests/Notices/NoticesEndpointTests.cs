@@ -228,6 +228,39 @@ public sealed class NoticesEndpointTests(PostgresFixture database)
         Assert.Empty((await client.GetFromJsonAsync<SimilarNotice[]>("/notices/100004-2026/similar", Ct))!);
     }
 
+    [Fact]
+    public async Task Similar_SkipsSourceProcedureAndKeepsOneResultPerKnownProcedure_BeforeApplyingLimit()
+    {
+        var sourceProcedure = Guid.NewGuid();
+        var otherProcedure = Guid.NewGuid();
+        var notices = new[]
+        {
+            Notice("100001-2026") with { ProcedureId = sourceProcedure },
+            Notice("100002-2026", "Korekta") with { ProcedureId = sourceProcedure },
+            Notice("100003-2026") with { ProcedureId = otherProcedure },
+            Notice("100004-2026") with { ProcedureId = otherProcedure },
+            Notice("100005-2026") with { ProcedureId = Guid.NewGuid() },
+            Notice("100006-2026"),
+            Notice("100007-2026"),
+        };
+        var connection = await SeedAsync(notices, []);
+        await using (var context = database.CreateDbContext(connection))
+        {
+            var rows = await context.Notices.OrderBy(row => row.PublicationNumber).ToListAsync(Ct);
+            Assert.Equal(7, await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", [
+                Embedding(rows[0], 1, 0), Embedding(rows[1], 1, 0), Embedding(rows[2], 1, 1),
+                Embedding(rows[3], 1, 0), Embedding(rows[4], 1, 0.1f), Embedding(rows[5], 1, 0.2f),
+                Embedding(rows[6], 1, 0.2f),
+            ], Ct));
+        }
+
+        await using var api = CreateApi(connection);
+        using var client = api.CreateClient().WithToken();
+        var matches = await client.GetFromJsonAsync<SimilarNotice[]>("/notices/100001-2026/similar?limit=4", Ct);
+
+        Assert.Equal(["100004-2026", "100005-2026", "100006-2026", "100007-2026"], matches!.Select(match => match.PublicationNumber));
+    }
+
     [Theory]
     [InlineData("/notices/invalid/similar", "publicationNumber")]
     [InlineData("/notices/100001-2026/similar?limit=0", "limit")]

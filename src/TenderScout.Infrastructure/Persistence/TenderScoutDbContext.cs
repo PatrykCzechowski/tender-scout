@@ -32,6 +32,10 @@ public sealed class TenderScoutDbContext(DbContextOptions<TenderScoutDbContext> 
         notice.Property(n => n.PublicationNumber).HasColumnName("publication_number").HasMaxLength(32);
         notice.HasIndex(n => n.PublicationNumber).IsUnique().HasDatabaseName("ux_notices_publication_number");
 
+        notice.Property(n => n.ProcedureId).HasColumnName("procedure_id");
+        notice.HasIndex(n => n.ProcedureId).HasDatabaseName("ix_notices_procedure_id")
+            .HasFilter("procedure_id IS NOT NULL");
+
         notice.Property(n => n.Title).HasColumnName("title");
         notice.Property(n => n.BuyerName).HasColumnName("buyer_name");
         notice.Property(n => n.MainCpvCode).HasColumnName("main_cpv_code").HasMaxLength(16);

@@ -37,7 +37,12 @@ internal static class TedNoticeMapper
             CpvCodes: cpvCodes,
             PublicationDate: publicationDate,
             SubmissionDeadline: dto.TenderDeadlines?.Select(ParseDate).Where(date => date is not null).Min(),
-            Link: ParseLink(dto.Links));
+            Link: ParseLink(dto.Links))
+        {
+            ProcedureId = Guid.TryParseExact(dto.ProcedureId?.Trim(), "D", out var procedureId) && procedureId != Guid.Empty
+                ? procedureId
+                : null,
+        };
     }
 
     /// <summary>

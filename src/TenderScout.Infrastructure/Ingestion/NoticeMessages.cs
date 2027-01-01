@@ -15,7 +15,8 @@ internal static class NoticeMessages
             notice.CpvCodes,
             notice.PublicationDate,
             notice.SubmissionDeadline,
-            notice.Link);
+            notice.Link,
+            notice.ProcedureId);
 
     internal static Notice ToNotice(this NoticeDiscovered message) =>
         new(
@@ -26,5 +27,8 @@ internal static class NoticeMessages
             message.CpvCodes ?? [],
             message.PublicationDate,
             message.SubmissionDeadline,
-            message.Link);
+            message.Link)
+        {
+            ProcedureId = message.ProcedureId,
+        };
 }

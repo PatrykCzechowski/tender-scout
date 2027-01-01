@@ -17,4 +17,5 @@ public sealed record NoticeDiscovered(
     IReadOnlyList<string> CpvCodes,
     DateOnly PublicationDate,
     DateOnly? SubmissionDeadline,
-    Uri? Link);
+    Uri? Link,
+    Guid? ProcedureId = null);

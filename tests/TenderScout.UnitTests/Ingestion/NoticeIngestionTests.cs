@@ -41,7 +41,7 @@ public sealed class NoticeIngestionTests
     [Fact]
     public async Task RunOnceAsync_PublishedMessageCarriesAllNoticeFields()
     {
-        var notice = CreateNotice("722731-2026");
+        var notice = CreateNotice("722731-2026") with { ProcedureId = Guid.NewGuid() };
         await using var provider = CreateProvider(new FakeTedClient(notice), lookBackDays: 0);
         var harness = provider.GetRequiredService<ITestHarness>();
         await harness.Start();
@@ -54,6 +54,7 @@ public sealed class NoticeIngestionTests
         var message = Assert.Single(harness.Published.Select<NoticeDiscovered>(TestContext.Current.CancellationToken)).Context.Message;
         Assert.Equal(notice, message.ToNotice() with { CpvCodes = notice.CpvCodes });
         Assert.Equal(notice.CpvCodes, message.CpvCodes);
+        Assert.Equal(notice.ProcedureId, message.ProcedureId);
     }
 
     private static ServiceProvider CreateProvider(FakeTedClient ted, int lookBackDays)

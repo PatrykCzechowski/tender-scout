@@ -88,6 +88,25 @@ public sealed class NoticeRepositoryTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Upsert_ProcedureIdentifierArrivesLater_KeepsTheEmbeddingAndSurvivesOlderMessages()
+    {
+        var original = CreateNotice();
+        await UpsertAsync(original);
+        var row = await SingleRowAsync(original.PublicationNumber);
+        await using var context = database.CreateDbContext();
+        await new NoticeEmbeddingRepository(context).SaveAsync("bge-m3", [CreateEmbedding(row.Id, original.Title!)], Ct);
+
+        var withProcedure = original with { ProcedureId = Guid.NewGuid() };
+        Assert.Equal(NoticeUpsertResult.Updated, await UpsertAsync(withProcedure));
+        Assert.Equal(NoticeUpsertResult.Unchanged, await UpsertAsync(original));
+
+        var stored = await SingleRowAsync(original.PublicationNumber);
+        Assert.Equal(withProcedure.ProcedureId, stored.ToNotice().ProcedureId);
+        Assert.Equal("bge-m3", stored.EmbeddingModel);
+        Assert.NotNull(stored.Embedding);
+    }
+
+    [Fact]
     public async Task SaveEmbeddings_TitleChangedAfterRead_SkipsStaleVectorAndSavesCurrentVector()
     {
         var original = CreateNotice();

@@ -1,0 +1,9 @@
+{
+  "notices": [
+    { "publication-number": "829054-2026", "publication-date": "2026-11-30", "procedure-identifier": "581ec455-c89d-462a-977b-1cb5fa8bd203" },
+    { "publication-number": "861222-2026", "publication-date": "2026-12-11", "procedure-identifier": "581EC455-C89D-462A-977B-1CB5FA8BD203" },
+    { "publication-number": "123456-2026", "publication-date": "2026-12-11", "procedure-identifier": "invalid" }
+  ],
+  "totalNoticeCount": 3,
+  "timedOut": false
+}

@@ -12,6 +12,8 @@ public sealed class NoticeEntity
 
     public required string PublicationNumber { get; init; }
 
+    public Guid? ProcedureId { get; set; }
+
     public string? Title { get; set; }
 
     public string? BuyerName { get; set; }
@@ -49,6 +51,12 @@ public sealed class NoticeEntity
     /// <summary>Copies the notice's fields; EF change tracking then tells whether anything actually changed.</summary>
     internal void Apply(Notice notice)
     {
+        // Older queue messages and incomplete refreshes can omit the identifier.
+        if (notice.ProcedureId is { } procedureId && procedureId != Guid.Empty)
+        {
+            ProcedureId = procedureId;
+        }
+
         Title = notice.Title;
         BuyerName = notice.BuyerName;
         MainCpvCode = notice.MainCpvCode;
@@ -67,5 +75,8 @@ public sealed class NoticeEntity
             CpvCodes,
             PublicationDate,
             SubmissionDeadline,
-            Link is null ? null : new Uri(Link));
+            Link is null ? null : new Uri(Link))
+        {
+            ProcedureId = ProcedureId,
+        };
 }

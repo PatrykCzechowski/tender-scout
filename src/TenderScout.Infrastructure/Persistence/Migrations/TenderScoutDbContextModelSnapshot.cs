@@ -194,6 +194,10 @@ namespace TenderScout.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("main_cpv_code");
 
+                    b.Property<Guid?>("ProcedureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("procedure_id");
+
                     b.Property<DateOnly>("PublicationDate")
                         .HasColumnType("date")
                         .HasColumnName("publication_date");
@@ -224,6 +228,10 @@ namespace TenderScout.Infrastructure.Persistence.Migrations
 
                     NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Embedding"), "hnsw");
                     NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("Embedding"), new[] { "vector_cosine_ops" });
+
+                    b.HasIndex("ProcedureId")
+                        .HasDatabaseName("ix_notices_procedure_id")
+                        .HasFilter("procedure_id IS NOT NULL");
 
                     b.HasIndex("PublicationDate")
                         .HasDatabaseName("ix_notices_publication_date");
